@@ -1,0 +1,82 @@
+{
+  "canvas": {
+    "width": 482,
+    "height": 736
+  },
+  "pivots": {
+    "body": {
+      "x": 245,
+      "y": 540
+    },
+    "head": {
+      "x": 243,
+      "y": 195
+    },
+    "twintail_left": {
+      "x": 168,
+      "y": 72,
+      "x0": 37,
+      "y0": 30,
+      "w": 143,
+      "h": 338
+    },
+    "twintail_right": {
+      "x": 318,
+      "y": 72,
+      "x0": 307,
+      "y0": 30,
+      "w": 147,
+      "h": 338
+    },
+    "eyes": {
+      "cx": 243,
+      "cy": 134
+    },
+    "mouth": {
+      "cx": 245,
+      "cy": 173
+    },
+    "front_hair": {
+      "cx": 243,
+      "cy": 108,
+      "w": 147,
+      "h": 174
+    }
+  },
+  "eyes": {
+    "eye_open": {
+      "width": 122,
+      "height": 54
+    },
+    "eye_half": {
+      "width": 123,
+      "height": 51
+    },
+    "eye_wink": {
+      "width": 120,
+      "height": 54
+    },
+    "eye_closed": {
+      "width": 120,
+      "height": 46
+    }
+  },
+  "mouths": {
+    "mouth_neutral": {
+      "width": 39,
+      "height": 11
+    },
+    "mouth_happy": {
+      "width": 42,
+      "height": 28
+    },
+    "mouth_surprised": {
+      "width": 22,
+      "height": 28
+    },
+    "mouth_smile": {
+      "width": 40,
+      "height": 15
+    }
+  }
+}

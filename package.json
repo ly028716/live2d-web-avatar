@@ -1,0 +1,11 @@
+{
+  "name": "live2d-web-avatar",
+  "version": "1.0.0",
+  "description": "Interactive 2.5D/Live2D web avatar stage built from a character sprite sheet with spring physics, auto-blink, lip-sync, and rig overlay.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/rig.test.mjs",
+    "serve": "python -m http.server 4173"
+  },
+  "license": "MIT"
+}
