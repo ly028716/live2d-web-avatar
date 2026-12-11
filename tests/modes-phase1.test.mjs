@@ -14,7 +14,12 @@ import {
   exportCanvasPng,
   recordCanvasLoop,
 } from "../src/core/exporter.js";
-import { computeLayerTransforms, resolveExpressionState } from "../src/rig.js";
+import {
+  resolveVtuberShortcutKey,
+  stepPatCombo,
+  createVtuberMode,
+} from "../src/modes/vtuber.js";
+import { EXPRESSIONS, computeLayerTransforms, resolveExpressionState } from "../src/rig.js";
 
 test("computeCanvasFitTransform centers rig inside canvas with paddingRatio and guards <= 0 sizes", () => {
   const fit = computeCanvasFitTransform(964, 1472, 482, 736, 0.92);
@@ -907,4 +912,58 @@ test("recordCanvasLoop rejects on missing URL.createObjectURL or MediaRecorder c
       globalThis.URL.createObjectURL = origCreateUrl;
     }
   }
+});
+
+test("resolveVtuberShortcutKey maps 1..8 to expression keys, rejects out-of-range, and ignores focused inputs", () => {
+  const keys = Object.keys(EXPRESSIONS);
+  assert.equal(keys.length, 8);
+
+  // Keys "1".."8" map to the 8 EXPRESSIONS in order
+  keys.forEach((expectedKey, idx) => {
+    assert.equal(resolveVtuberShortcutKey(String(idx + 1), keys, false), expectedKey);
+  });
+
+  // Default arguments work without explicitly passing expressionKeys/isTextInputFocused
+  assert.equal(resolveVtuberShortcutKey("1"), keys[0]);
+  assert.equal(resolveVtuberShortcutKey("8"), keys[7]);
+
+  // Out-of-range or non-matching keys return null
+  for (const invalid of ["0", "9", "10", "a", "Escape", "", null, undefined]) {
+    assert.equal(resolveVtuberShortcutKey(invalid, keys, false), null);
+  }
+
+  // Respects shorter custom expressionKeys list
+  assert.equal(resolveVtuberShortcutKey("2", ["default", "happy"], false), "happy");
+  assert.equal(resolveVtuberShortcutKey("3", ["default", "happy"], false), null);
+
+  // Blocks shortcut when a text input is focused
+  assert.equal(resolveVtuberShortcutKey("1", keys, true), null);
+  assert.equal(resolveVtuberShortcutKey("6", keys, true), null);
+});
+
+test("stepPatCombo accumulates combo within window, triggers special at 3+, and resets on timeout", () => {
+  const c1 = stepPatCombo(undefined, 1000, 1800);
+  assert.deepEqual(c1, { count: 1, lastAt: 1000, triggeredSpecial: false });
+
+  const c2 = stepPatCombo(c1, 2000, 1800);
+  assert.deepEqual(c2, { count: 2, lastAt: 2000, triggeredSpecial: false });
+
+  // Boundary exact windowMs (3800 - 2000 === 1800 <= 1800) triggers 3rd combo
+  const c3 = stepPatCombo(c2, 3800, 1800);
+  assert.deepEqual(c3, { count: 3, lastAt: 3800, triggeredSpecial: true });
+
+  // 4th click within window continues triggering special
+  const c4 = stepPatCombo(c3, 4500, 1800);
+  assert.deepEqual(c4, { count: 4, lastAt: 4500, triggeredSpecial: true });
+
+  // After exceeding window (4500 + 1801 = 6301), combo resets to count=1
+  const reset = stepPatCombo(c4, 6301, 1800);
+  assert.deepEqual(reset, { count: 1, lastAt: 6301, triggeredSpecial: false });
+});
+
+test("createVtuberMode returns lifecycle controller and unmount stops voicePlayer safely", () => {
+  const mode = createVtuberMode();
+  assert.equal(typeof mode.mount, "function");
+  assert.equal(typeof mode.unmount, "function");
+  assert.doesNotThrow(() => mode.unmount());
 });
