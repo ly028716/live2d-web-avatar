@@ -10,6 +10,12 @@ const DEFAULT_RIG_HEIGHT = 736;
 const DEFAULT_EYES_CX = 243;
 const DEFAULT_EYES_CY = 134;
 
+const PUPIL_PARTS = Object.freeze(["pupil_left", "pupil_right"]);
+const BROW_PARTS = Object.freeze([
+  { key: "brow_left", side: "left" },
+  { key: "brow_right", side: "right" },
+]);
+
 /**
  * Compute uniform scale and centered origin to fit a rig inside a canvas.
  */
@@ -450,14 +456,59 @@ export function renderAvatarFrame(
   );
 
   const eyeImg = images[safeExpr.eyeKey] || images.eye_open;
+  const browSides = BROW_PARTS.filter(
+    (part) => images[part.key] && rig?.pivots?.[part.key]
+  );
+  const hasBrows = browSides.length > 0;
+  // Without separate brow layers, the legacy behavior shifts the eye sprite.
+  const eyeBrowShift = hasBrows ? 0 : safeExpr.browOffsetY ?? 0;
+
   if (eyeImg) {
     const ex = eyesPivot.cx - eyeImg.width / 2 + safeXform.eyes.offsetX;
     const ey =
       eyesPivot.cy -
       eyeImg.height / 2 +
       safeXform.eyes.offsetY +
-      (safeExpr.browOffsetY ?? 0);
+      eyeBrowShift;
+
+    // Pupils sit under the eye sprite (lids/lashes) and are clipped to its bounds.
+    const pupilParts = PUPIL_PARTS.filter(
+      (part) => images[part] && rig?.pivots?.[part]
+    );
+    if (pupilParts.length > 0 && safeExpr.eyeKey !== "eye_closed") {
+      const pupilXform = safeXform.pupils || { offsetX: 0, offsetY: 0 };
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ex, ey, eyeImg.width, eyeImg.height);
+      ctx.clip();
+      for (const part of pupilParts) {
+        const img = images[part];
+        const pivot = rig.pivots[part];
+        ctx.drawImage(
+          img,
+          pivot.cx - img.width / 2 + safeXform.eyes.offsetX + pupilXform.offsetX,
+          pivot.cy - img.height / 2 + safeXform.eyes.offsetY + pupilXform.offsetY + eyeBrowShift
+        );
+      }
+      ctx.restore();
+    }
+
     ctx.drawImage(eyeImg, ex, ey);
+  }
+
+  const browTilt = Number.isFinite(safeExpr.browTilt) ? safeExpr.browTilt : 0;
+  for (const { key, side } of browSides) {
+    const img = images[key];
+    const pivot = rig.pivots[key];
+    const bx = pivot.cx + safeXform.eyes.offsetX;
+    const by = pivot.cy + safeXform.eyes.offsetY + (safeExpr.browOffsetY ?? 0);
+    // Mirror the tilt so both inner ends move together (clockwise = inner end of left brow down).
+    const angle = side === "left" ? browTilt : -browTilt;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(angle);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    ctx.restore();
   }
 
   const mouthImg = images[safeExpr.mouthKey] || images.mouth_smile;

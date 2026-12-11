@@ -10,6 +10,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_smile",
     blushAlpha: 0.15,
     browOffsetY: 0,
+    browTilt: 0,
   },
   happy: {
     label: "开心",
@@ -17,6 +18,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_happy",
     blushAlpha: 0.45,
     browOffsetY: -2.0,
+    browTilt: -0.08,
   },
   wink: {
     label: "眨眼",
@@ -24,6 +26,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_smile",
     blushAlpha: 0.35,
     browOffsetY: -1.0,
+    browTilt: 0,
   },
   surprised: {
     label: "惊讶",
@@ -31,6 +34,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_surprised",
     blushAlpha: 0.1,
     browOffsetY: -3.5,
+    browTilt: -0.06,
   },
   shy: {
     label: "害羞",
@@ -38,6 +42,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_neutral",
     blushAlpha: 0.72,
     browOffsetY: 1.2,
+    browTilt: -0.14,
   },
   sparkle: {
     label: "星星眼",
@@ -45,6 +50,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_happy",
     blushAlpha: 0.4,
     browOffsetY: -2.5,
+    browTilt: -0.06,
     overlayEffect: "sparkle",
   },
   annoyed: {
@@ -53,6 +59,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_neutral",
     blushAlpha: 0.25,
     browOffsetY: 2.2,
+    browTilt: 0.3,
     overlayEffect: "anger",
   },
   sweat: {
@@ -61,6 +68,7 @@ export const EXPRESSIONS = {
     mouthKey: "mouth_surprised",
     blushAlpha: 0.2,
     browOffsetY: -2.0,
+    browTilt: -0.2,
     overlayEffect: "sweat",
   },
 };
@@ -130,6 +138,8 @@ export function resolveExpressionState({
     mouthKey,
     blushAlpha,
     browOffsetY: preset.browOffsetY,
+    // Radians; positive = inner ends down (angry), negative = inner ends up (worried/happy).
+    browTilt: preset.browTilt ?? 0,
     overlayEffect: preset.overlayEffect || null,
   };
 }
@@ -173,6 +183,11 @@ export function computeLayerTransforms({
     mouth: {
       offsetX: nx * 2.6,
       offsetY: ny * 1.8,
+    },
+    // Extra travel for separate pupil layers, applied on top of `eyes` offset.
+    pupils: {
+      offsetX: nx * 2.4,
+      offsetY: ny * 1.6,
     },
     frontHair: {
       offsetX: nx * 5.2,

@@ -323,6 +323,121 @@ test("renderAvatarFrame draws optional twintails (10 strips each), front_hair, a
   });
 });
 
+test("renderAvatarFrame draws pupils under eye sprite (clipped, hidden when closed) and brows with browOffsetY", () => {
+  function runFrame(expression, eyeKeyOverride) {
+    const calls = [];
+    const mockGrad = { addColorStop() {} };
+    const mockCtx = {
+      canvas: { width: 482, height: 736 },
+      save() {},
+      restore() {},
+      translate(x, y) {
+        calls.push({ op: "translate", x, y });
+      },
+      rotate(a) {
+        calls.push({ op: "rotate", a });
+      },
+      scale() {},
+      beginPath() {},
+      rect(...args) {
+        calls.push({ op: "rect", args });
+      },
+      clip() {
+        calls.push({ op: "clip" });
+      },
+      ellipse() {},
+      arc() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      closePath() {},
+      fill() {},
+      stroke() {},
+      createRadialGradient() {
+        return mockGrad;
+      },
+      drawImage(img, x, y) {
+        calls.push({ op: "draw", name: img.name, x, y });
+      },
+      fillText() {},
+    };
+    const images = {
+      body_base: { name: "body_base", width: 482, height: 736 },
+      eye_open: { name: "eye_open", width: 120, height: 54 },
+      eye_closed: { name: "eye_closed", width: 120, height: 46 },
+      mouth_smile: { name: "mouth_smile", width: 40, height: 15 },
+      pupil_left: { name: "pupil_left", width: 20, height: 20 },
+      pupil_right: { name: "pupil_right", width: 20, height: 20 },
+      brow_left: { name: "brow_left", width: 30, height: 8 },
+      brow_right: { name: "brow_right", width: 30, height: 8 },
+    };
+    const rig = {
+      canvas: { width: 482, height: 736 },
+      pivots: {
+        body: { x: 245, y: 540 },
+        head: { x: 243, y: 195 },
+        eyes: { cx: 243, cy: 134 },
+        mouth: { cx: 245, cy: 173 },
+        pupil_left: { cx: 215, cy: 134 },
+        pupil_right: { cx: 271, cy: 134 },
+        brow_left: { cx: 215, cy: 110 },
+        brow_right: { cx: 271, cy: 110 },
+      },
+    };
+    const expr = resolveExpressionState({ expression });
+    if (eyeKeyOverride) expr.eyeKey = eyeKeyOverride;
+    renderAvatarFrame(mockCtx, {
+      images,
+      rig,
+      xform: computeLayerTransforms({ time: 0 }),
+      expr,
+      showShadow: false,
+    });
+    return calls;
+  }
+
+  const open = runFrame("surprised");
+  const names = open.filter((c) => c.op === "draw").map((c) => c.name);
+  // Pupils are drawn before the eye sprite; brows after it and before the mouth.
+  assert.deepEqual(names, [
+    "body_base",
+    "pupil_left",
+    "pupil_right",
+    "eye_open",
+    "brow_left",
+    "brow_right",
+    "mouth_smile", // surprised mouth image absent in this fixture -> falls back to mouth_smile
+  ]);
+  assert.ok(open.some((c) => c.op === "clip"));
+
+  // surprised: browOffsetY = -3.5 shifts brows (not the eye sprite); drawn via translate+rotate
+  const browIdx = open.findIndex((c) => c.name === "brow_left");
+  const browT = open[browIdx - 2];
+  const browR = open[browIdx - 1];
+  assert.equal(browT.op, "translate");
+  assert.equal(browR.op, "rotate");
+  assert.ok(Math.abs(browT.y - (110 - 3.5)) < 3);
+  const eyeY = open.find((c) => c.name === "eye_open").y;
+  assert.ok(Math.abs(eyeY - (134 - 27)) < 3);
+
+  // Tilt is mirrored between brows: left = +tilt, right = -tilt (surprised tilt = -0.06)
+  const rightIdx = open.findIndex((c) => c.name === "brow_right");
+  assert.ok(Math.abs(browR.a - -0.06) < 1e-9);
+  assert.ok(Math.abs(open[rightIdx - 1].a - 0.06) < 1e-9);
+
+  // Angry preset tilts inner ends down; worried tilts them up
+  assert.ok(resolveExpressionState({ expression: "annoyed" }).browTilt > 0);
+  assert.ok(resolveExpressionState({ expression: "sweat" }).browTilt < 0);
+  assert.equal(resolveExpressionState({ expression: "default" }).browTilt, 0);
+
+  // Closed eye hides pupils entirely and skips the clip
+  const closed = runFrame("default", "eye_closed");
+  const closedNames = closed.filter((c) => c.op === "draw").map((c) => c.name);
+  assert.ok(!closedNames.includes("pupil_left"));
+  assert.ok(closedNames.includes("eye_closed"));
+  assert.ok(!closed.some((c) => c.op === "clip"));
+});
+
 test("computeAudioPlayConfig clamps speedRate in [0.75, 1.35] and falls back on non-finite input", () => {
   const def = computeAudioPlayConfig();
   assert.equal(def.playbackRate, 1.0);

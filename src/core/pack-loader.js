@@ -14,6 +14,12 @@ export const OPTIONAL_PARTS = Object.freeze([
   "mouth_neutral",
   "mouth_happy",
   "mouth_surprised",
+  // Fine-grained face parts (optional): pupils track the look-at direction,
+  // brows follow the expression's browOffsetY.
+  "pupil_left",
+  "pupil_right",
+  "brow_left",
+  "brow_right",
 ]);
 
 const ALL_KNOWN_PARTS = [...CORE_REQUIRED_PARTS, ...OPTIONAL_PARTS];

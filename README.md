@@ -69,6 +69,20 @@ node --test tests/rig.test.mjs
 python scripts/extract_parts.py --input path/to/character_sheet.png
 ```
 
+## 🧩 导入已拆好的透明图层（如 Nano Banana 3 分层输出）
+
+如果你已有一组**画布对齐**（尺寸一致、位置保持原位）的透明 PNG 图层，可直接生成角色包，无需手工配置裁切坐标：
+
+```bash
+python scripts/import_layers.py --input path/to/layers --pack-id my-char --name "我的角色" --register
+```
+
+- 必需图层：`body_base`、`eye_open`、`mouth_smile`；
+- 可选图层：`twintail_left`、`twintail_right`、`front_hair`、`eye_half`、`eye_wink`、`eye_closed`、`mouth_neutral`、`mouth_happy`、`mouth_surprised`；
+- 文件名支持常见别名（如 `bangs` → `front_hair`、`eyes_closed` → `eye_closed`），无法识别的文件会被跳过；
+- 脚本会自动裁切透明边、按包围盒推算 `rig.json` 锚点/点击区域，输出到 `assets/packs/<pack-id>/`；`--register` 会写入 `assets/packs/index.json`。
+- 锚点为通用估算值，如需精调可直接编辑生成的 `rig.json`。
+
 ## 📄 开源协议
 
 [MIT](./LICENSE)

@@ -25,6 +25,10 @@ test("exports expected CORE_REQUIRED_PARTS and OPTIONAL_PARTS", () => {
     "mouth_neutral",
     "mouth_happy",
     "mouth_surprised",
+    "pupil_left",
+    "pupil_right",
+    "brow_left",
+    "brow_right",
   ]);
 });
 
@@ -96,7 +100,7 @@ test("buildLegacyPack constructs standard in-memory pack from legacy rig.json", 
   assert.equal(pack.parts.eye_open, "./assets/eye_open.png");
   assert.equal(pack.parts.mouth_smile, "./assets/mouth_smile.png");
   assert.equal(pack.parts.twintail_left, "./assets/twintail_left.png");
-  assert.equal(Object.keys(pack.parts).length, 12);
+  assert.equal(Object.keys(pack.parts).length, CORE_REQUIRED_PARTS.length + OPTIONAL_PARTS.length);
 });
 
 test("resolveOptionalParts allows omitting twintails and front_hair but rejects missing core parts", () => {
