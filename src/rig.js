@@ -39,6 +39,30 @@ export const EXPRESSIONS = {
     blushAlpha: 0.72,
     browOffsetY: 1.2,
   },
+  sparkle: {
+    label: "星星眼",
+    eyeKey: "eye_open",
+    mouthKey: "mouth_happy",
+    blushAlpha: 0.4,
+    browOffsetY: -2.5,
+    overlayEffect: "sparkle",
+  },
+  annoyed: {
+    label: "鼓腮生气",
+    eyeKey: "eye_half",
+    mouthKey: "mouth_neutral",
+    blushAlpha: 0.25,
+    browOffsetY: 2.2,
+    overlayEffect: "anger",
+  },
+  sweat: {
+    label: "慌张流汗",
+    eyeKey: "eye_open",
+    mouthKey: "mouth_surprised",
+    blushAlpha: 0.2,
+    browOffsetY: -2.0,
+    overlayEffect: "sweat",
+  },
 };
 
 export function clamp(value, min, max) {
@@ -106,6 +130,7 @@ export function resolveExpressionState({
     mouthKey,
     blushAlpha,
     browOffsetY: preset.browOffsetY,
+    overlayEffect: preset.overlayEffect || null,
   };
 }
 
@@ -218,4 +243,191 @@ export function pickPreferredVoice(voices, langPrefix = "zh") {
     }
   }
   return best;
+}
+
+const DEFAULT_CANVAS_SIZE = { width: 482, height: 736 };
+const DEFAULT_RIG_GEOMETRY = {
+  headHitbox: { x0: 155, y0: 20, x1: 330, y1: 215 },
+  blush: { offsetY: 20, spreadX: 37 },
+  shadow: { cx: 243, cy: 725, rx: 115, ry: 14 },
+};
+
+function mergeNumericGroup(defaults, source) {
+  const result = {};
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const value = source?.[key];
+    result[key] = Number.isFinite(value) ? value : fallback;
+  }
+  return result;
+}
+
+/**
+ * Resolve hitbox, blush, and ground-shadow geometry with safe fallbacks for legacy rigs.
+ */
+export function resolveRigGeometry(rig = {}) {
+  return {
+    headHitbox: mergeNumericGroup(DEFAULT_RIG_GEOMETRY.headHitbox, rig?.hitboxes?.head),
+    blush: mergeNumericGroup(DEFAULT_RIG_GEOMETRY.blush, rig?.blush),
+    shadow: mergeNumericGroup(DEFAULT_RIG_GEOMETRY.shadow, rig?.shadow),
+  };
+}
+
+/**
+ * Classify a rig-space point into "none", "head", or "body".
+ */
+export function hitTestAvatar(rig, rx, ry) {
+  if (!Number.isFinite(rx) || !Number.isFinite(ry)) return "none";
+  const width = Number.isFinite(rig?.canvas?.width) ? rig.canvas.width : DEFAULT_CANVAS_SIZE.width;
+  const height = Number.isFinite(rig?.canvas?.height) ? rig.canvas.height : DEFAULT_CANVAS_SIZE.height;
+  if (rx < 0 || rx > width || ry < 0 || ry > height) {
+    return "none";
+  }
+
+  const { headHitbox } = resolveRigGeometry(rig);
+  if (
+    rx >= headHitbox.x0 &&
+    rx <= headHitbox.x1 &&
+    ry >= headHitbox.y0 &&
+    ry <= headHitbox.y1
+  ) {
+    return "head";
+  }
+  return "body";
+}
+
+function charEmWidth(ch) {
+  return ch.charCodeAt(0) > 255 ? 1 : 0.6;
+}
+
+function estimateEmWidth(text) {
+  let width = 0;
+  for (const ch of text) {
+    width += charEmWidth(ch);
+  }
+  return width;
+}
+
+function truncateLineWithEllipsis(line, maxEm) {
+  const chars = [...line.trimEnd()];
+  while (chars.length > 0 && estimateEmWidth(chars.join("") + "…") > maxEm) {
+    chars.pop();
+  }
+  return chars.join("").trimEnd() + "…";
+}
+
+function wrapMemeText(text, maxEm, maxLines = 2) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return [];
+
+  const tokens = [];
+  for (const part of trimmed.split(/(\r?\n)/)) {
+    if (part === "\n" || part === "\r\n") {
+      tokens.push("\n");
+    } else if (part) {
+      const matched = part.match(/[A-Za-z0-9_'-]+|\s+|./gu);
+      if (matched) tokens.push(...matched);
+    }
+  }
+
+  const lines = [];
+  let current = "";
+  let pendingSpace = false;
+  let truncated = false;
+
+  const pushLine = (line) => {
+    lines.push(line.trimEnd());
+    current = "";
+    pendingSpace = false;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "\n") {
+      if (current) {
+        if (lines.length + 1 >= maxLines) {
+          truncated = i < tokens.length - 1;
+          break;
+        }
+        pushLine(current);
+      }
+      continue;
+    }
+
+    if (/^\s+$/.test(token)) {
+      if (current) pendingSpace = true;
+      continue;
+    }
+
+    const prefix = pendingSpace && current ? " " : "";
+    const candidate = current + prefix + token;
+
+    if (estimateEmWidth(candidate) <= maxEm) {
+      current = candidate;
+      pendingSpace = false;
+      continue;
+    }
+
+    if (current) {
+      if (lines.length + 1 >= maxLines) {
+        truncated = true;
+        break;
+      }
+      pushLine(current);
+      i--; // retry this token on the new empty line
+      continue;
+    }
+
+    // Single token wider than maxEm: split character by character.
+    for (const ch of token) {
+      const next = current + ch;
+      if (estimateEmWidth(next) <= maxEm) {
+        current = next;
+      } else {
+        if (lines.length + 1 >= maxLines) {
+          truncated = true;
+          break;
+        }
+        pushLine(current);
+        current = ch;
+      }
+    }
+    if (truncated) break;
+  }
+
+  if (current) {
+    lines.push(truncated ? truncateLineWithEllipsis(current, maxEm) : current.trimEnd());
+  } else if (truncated && lines.length > 0) {
+    lines[lines.length - 1] = truncateLineWithEllipsis(lines[lines.length - 1], maxEm);
+  }
+
+  return lines.slice(0, maxLines);
+}
+
+/**
+ * Compute bilingual top/bottom line wrapping and auto-scaled font size for square meme export.
+ */
+export function computeMemeLayout({ topText = "", bottomText = "", size = 512 } = {}) {
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 512;
+  const padding = Math.max(16, Math.round(safeSize * 0.05));
+  const maxWidth = Math.max(40, safeSize - padding * 2);
+
+  const topNormalized = String(topText ?? "").trim();
+  const bottomNormalized = String(bottomText ?? "").trim();
+  const maxEm = Math.max(estimateEmWidth(topNormalized), estimateEmWidth(bottomNormalized));
+
+  let fontSize = 42;
+  if (maxEm > 9) {
+    const lengthScaled = 42 - (maxEm - 9) * 0.9;
+    const fitTwoLines = (maxWidth * 2) / (maxEm * 1.08);
+    fontSize = Math.round(clamp(Math.min(lengthScaled, fitTwoLines), 22, 42));
+  }
+
+  const maxLineEm = maxWidth / fontSize;
+  return {
+    topLines: wrapMemeText(topNormalized, maxLineEm, 2),
+    bottomLines: wrapMemeText(bottomNormalized, maxLineEm, 2),
+    fontSize,
+    padding,
+    maxWidth,
+  };
 }
