@@ -78,5 +78,10 @@
       "width": 40,
       "height": 15
     }
-  }
+  },
+  "hitboxes": {
+    "head": { "x0": 155, "y0": 20, "x1": 330, "y1": 215 }
+  },
+  "blush": { "offsetY": 20, "spreadX": 37 },
+  "shadow": { "cx": 243, "cy": 725, "rx": 115, "ry": 14 }
 }

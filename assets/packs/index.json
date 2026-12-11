@@ -1,0 +1,6 @@
+{
+  "defaultPackId": "maid-gothic",
+  "packs": [
+    { "id": "maid-gothic", "name": "哥特双马尾女仆", "path": "./assets/packs/maid-gothic/pack.json" }
+  ]
+}

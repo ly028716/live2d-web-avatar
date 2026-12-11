@@ -1,0 +1,49 @@
+{
+  "id": "maid-gothic",
+  "name": "哥特双马尾女仆",
+  "version": "1.0.0",
+  "theme": {
+    "accent": "#ff6b8b",
+    "bgGradient": ["#131622", "#1e1b2e"]
+  },
+  "rig": "rig.json",
+  "partsBasePath": "parts",
+  "voices": [
+    {
+      "id": "welcome",
+      "text": "欢迎回来，主人！今天过得怎么样？",
+      "file": "voices/welcome.mp3",
+      "expression": "happy",
+      "tag": "greeting"
+    },
+    {
+      "id": "shy",
+      "text": "那个…请不要一直盯着我看啦，会害羞的。",
+      "file": "voices/shy.mp3",
+      "expression": "shy",
+      "tag": "shy"
+    },
+    {
+      "id": "tea",
+      "text": "要来一杯红茶吗？随时为你准备好了哦！",
+      "file": "voices/tea.mp3",
+      "expression": "default",
+      "tag": "tea"
+    }
+  ],
+  "card": {
+    "title": "Crimson Tea Maid",
+    "rarity": "SSR",
+    "serial": "#001",
+    "stats": { "charm": 96, "elegance": 92, "wit": 88 },
+    "quote": "红茶与微笑，都随时为你准备好了哦。"
+  },
+  "world360": {
+    "panorama": null,
+    "fallbackPreset": "crimson-parlor",
+    "hotspots": [
+      { "yaw": 0.2, "pitch": -0.05, "label": "红茶桌", "voiceId": "tea" }
+    ]
+  },
+  "comic": "comic.json"
+}
