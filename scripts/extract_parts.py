@@ -7,14 +7,15 @@ alignment coordinates and pivot points for 2.5D web rendering.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
-from scipy import ndimage
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-ASSETS_DIR = PROJECT_ROOT / "assets"
+DEFAULT_PACK_DIR = PROJECT_ROOT / "assets" / "packs" / "maid-gothic"
+ASSETS_DIR = DEFAULT_PACK_DIR
 
 # Main character crop box in the 1024x768 sheet (excludes x=511 eye sheet speck)
 CHAR_BOX = (28, 32, 510, 768)  # width=482, height=736
@@ -22,6 +23,89 @@ CHAR_BOX = (28, 32, 510, 768)  # width=482, height=736
 # Scale factor between right-side expression sheet and main character face
 # Main inter-ocular (63.78px) / Sheet inter-ocular (73.12px) = 0.8723
 EXPR_SCALE = 0.8723
+
+_DEFAULT_LAYOUT: dict = {
+    "char_box": list(CHAR_BOX),
+    "expr_scale": EXPR_SCALE,
+    "inpaint_boxes": [
+        [184, 112, 233, 156],
+        [254, 112, 303, 156],
+        [229, 166, 261, 182],
+    ],
+    "eye_boxes": {
+        "eye_open": [508, 104, 652, 169],
+        "eye_half": [674, 104, 816, 166],
+        "eye_wink": [840, 104, 982, 169],
+    },
+    "mouth_boxes": {
+        "mouth_neutral": [542, 298, 594, 320],
+        "mouth_happy": [658, 290, 712, 326],
+        "mouth_surprised": [787, 290, 818, 326],
+        "mouth_smile": [893, 298, 945, 320],
+    },
+    "fh_box": [660, 440, 830, 641],
+    "left_seam": {
+        "y": [35, 170, 200, 230, 260, 280, 300, 320, 340, 355, 375, 405],
+        "x": [178, 158, 162, 149, 134, 118, 110, 106, 106, 99, 98, 98],
+        "y_min": 32,
+        "y_max": 405,
+    },
+    "right_seam": {
+        "y": [35, 170, 200, 230, 245, 260, 275, 290, 305, 320, 335, 350, 365, 405],
+        "x": [308, 328, 325, 338, 350, 358, 370, 378, 383, 385, 385, 388, 395, 395],
+        "y_min": 32,
+        "y_max": 405,
+    },
+    "twintail_left": {"enabled": True},
+    "twintail_right": {"enabled": True},
+    "front_hair": {"enabled": True},
+    "pivots": {
+        "body": {"x": 245, "y": 540},
+        "head": {"x": 243, "y": 195},
+        "twintail_left": {"x": 168, "y": 72},
+        "twintail_right": {"x": 318, "y": 72},
+        "eyes": {"cx": 243, "cy": 134},
+        "mouth": {"cx": 245, "cy": 173},
+        "front_hair": {"cx": 243, "cy": 108},
+    },
+    "hitboxes": {
+        "head": {"x0": 155, "y0": 20, "x1": 330, "y1": 215},
+    },
+    "blush": {"offsetY": 20, "spreadX": 37},
+    "shadow": {"cx": 243, "cy": 725, "rx": 115, "ry": 14},
+}
+
+
+def _deep_merge_dict(base: dict, override: dict) -> dict:
+    """Recursively merge override onto base dict, preserving explicit None values."""
+    result = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge_dict(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def load_layout_config(layout_path: Path | None = None) -> dict:
+    """Load extraction layout config, merging optional JSON overrides onto defaults."""
+    defaults = copy.deepcopy(_DEFAULT_LAYOUT)
+    if layout_path is None:
+        return defaults
+    raw = json.loads(Path(layout_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Layout config must be a JSON object: {layout_path}")
+    return _deep_merge_dict(defaults, raw)
+
+
+def _is_part_enabled(cfg: dict, part_name: str) -> bool:
+    """Return False when an optional part is disabled via null or enabled=False."""
+    part_cfg = cfg.get(part_name)
+    if part_cfg is None:
+        return False
+    if isinstance(part_cfg, dict) and part_cfg.get("enabled") is False:
+        return False
+    return True
 
 
 def inpaint_region_with_skin(
@@ -100,140 +184,180 @@ def scale_sprite(img: Image.Image, scale: float) -> Image.Image:
     return img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
 
 
-def extract_all(source_path: Path, out_dir: Path = ASSETS_DIR) -> dict:
-    out_dir.mkdir(parents=True, exist_ok=True)
+def _extract_twintail(
+    char_arr: np.ndarray,
+    body_arr: np.ndarray,
+    parts_dir: Path,
+    part_name: str,
+    seam_cfg: dict,
+    yy: np.ndarray,
+    xx: np.ndarray,
+    opaque: np.ndarray,
+    side: str,
+    base_pivot: dict,
+) -> dict:
+    """Separate one twintail using its seam curve, save PNG, erase from body_arr, and return pivot dict."""
+    seam = np.interp(yy, seam_cfg["y"], seam_cfg["x"])
+    y_min = seam_cfg.get("y_min", 32)
+    y_max = seam_cfg.get("y_max", 405)
+    horiz_mask = (xx < seam) if side == "left" else (xx > seam)
+    mask = (yy >= y_min) & (yy <= y_max) & horiz_mask & opaque
+
+    part_arr = np.zeros_like(char_arr)
+    part_arr[mask] = char_arr[mask]
+    img, (ox, oy) = crop_tight(part_arr, pad=2)
+    img.save(parts_dir / f"{part_name}.png")
+    body_arr[mask] = 0
+
+    pivot = dict(base_pivot)
+    pivot.update({"x0": ox, "y0": oy, "w": img.width, "h": img.height})
+    return pivot
+
+
+def _extract_scaled_sprites(
+    sheet_arr: np.ndarray, boxes: dict[str, list[int] | tuple[int, int, int, int]], scale: float, parts_dir: Path
+) -> dict[str, dict[str, int]]:
+    """Crop, scale, and save a dictionary of expression sprites, returning size metadata."""
+    meta: dict[str, dict[str, int]] = {}
+    for name, box in boxes.items():
+        if box is None:
+            continue
+        x0, y0, x1, y1 = box
+        sub = sheet_arr[y0:y1, x0:x1].copy()
+        img, _ = crop_tight(sub, pad=1)
+        scaled = scale_sprite(img, scale)
+        scaled.save(parts_dir / f"{name}.png")
+        meta[name] = {"width": scaled.width, "height": scaled.height}
+    return meta
+
+
+def extract_all(
+    source_path: Path,
+    out_dir: Path | None = None,
+    layout: dict | None = None,
+    pack_dir: Path | None = None,
+) -> dict:
+    cfg = load_layout_config(None) if layout is None else _deep_merge_dict(_DEFAULT_LAYOUT, layout)
+    if out_dir is not None:
+        parts_dir = Path(out_dir)
+        rig_path = parts_dir / "rig.json"
+    else:
+        target_pack_dir = Path(pack_dir) if pack_dir is not None else DEFAULT_PACK_DIR
+        parts_dir = target_pack_dir / "parts"
+        rig_path = target_pack_dir / "rig.json"
+
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    rig_path.parent.mkdir(parents=True, exist_ok=True)
+
     sheet = Image.open(source_path).convert("RGBA")
     sheet_arr = np.array(sheet)
 
     # 1. Extract main character crop
-    cx0, cy0, cx1, cy1 = CHAR_BOX
+    cx0, cy0, cx1, cy1 = cfg["char_box"]
     char_arr = sheet_arr[cy0:cy1, cx0:cx1].copy()
-    char_w, char_h = cx1 - cx0, cy1 - cy0  # 491 x 736
+    char_w, char_h = cx1 - cx0, cy1 - cy0
+    expr_scale = float(cfg["expr_scale"])
 
-    # Face center in char coordinates: (271.2 - 28, 168.9 - 32) = (243.2, 136.9)
-    face_cx = 243.2
-    eye_cy = 136.9
+    rig_pivots: dict = {}
+    cfg_pivots = cfg.get("pivots") or {}
+    for core_key in ("body", "head", "eyes", "mouth"):
+        if core_key in cfg_pivots and cfg_pivots[core_key] is not None:
+            rig_pivots[core_key] = copy.deepcopy(cfg_pivots[core_key])
 
-    # 2. Separate left & right twin-tails from main character using a piecewise seam
-    # that follows the exact transparent gap between the twin-tails and puff sleeves.
+    # 2. Separate optional left & right twin-tails from main character using piecewise seams
     yy, xx = np.mgrid[0:char_h, 0:char_w]
     opaque = char_arr[:, :, 3] > 8
-
-    left_seam = np.interp(
-        yy,
-        [35, 170, 200, 230, 260, 280, 300, 320, 340, 355, 375, 405],
-        [178, 158, 162, 149, 134, 118, 110, 106, 106, 99, 98, 98],
-    )
-    right_seam = np.interp(
-        yy,
-        [35, 170, 200, 230, 245, 260, 275, 290, 305, 320, 335, 350, 365, 405],
-        [308, 328, 325, 338, 350, 358, 370, 378, 383, 385, 385, 388, 395, 395],
-    )
-    twintail_left_mask = (yy >= 32) & (yy <= 405) & (xx < left_seam) & opaque
-    twintail_right_mask = (yy >= 32) & (yy <= 405) & (xx > right_seam) & opaque
-
-    # Save left & right twintails as cropped PNGs with their top-left offset
-    lt_arr = np.zeros_like(char_arr)
-    lt_arr[twintail_left_mask] = char_arr[twintail_left_mask]
-    lt_img, (lt_x, lt_y) = crop_tight(lt_arr, pad=2)
-    lt_img.save(out_dir / "twintail_left.png")
-
-    rt_arr = np.zeros_like(char_arr)
-    rt_arr[twintail_right_mask] = char_arr[twintail_right_mask]
-    rt_img, (rt_x, rt_y) = crop_tight(rt_arr, pad=2)
-    rt_img.save(out_dir / "twintail_right.png")
-
-    # Erase twintails from body_base
     body_arr = char_arr.copy()
-    body_arr[twintail_left_mask] = 0
-    body_arr[twintail_right_mask] = 0
+
+    for part_name, seam_key, side in (
+        ("twintail_left", "left_seam", "left"),
+        ("twintail_right", "right_seam", "right"),
+    ):
+        seam_cfg = cfg.get(seam_key)
+        if _is_part_enabled(cfg, part_name) and seam_cfg is not None:
+            base_pivot = cfg_pivots.get(part_name) or {}
+            rig_pivots[part_name] = _extract_twintail(
+                char_arr, body_arr, parts_dir, part_name, seam_cfg, yy, xx, opaque, side, base_pivot
+            )
 
     # 3. Inpaint eyes, eyebrows, and mouth on body_base so animated parts swap cleanly
-    body_arr = inpaint_region_with_skin(body_arr, 184, 112, 233, 156, feather=3)
-    body_arr = inpaint_region_with_skin(body_arr, 254, 112, 303, 156, feather=3)
-    # Mouth in char coords: x ~ 233..257, y ~ 172..175
-    body_arr = inpaint_region_with_skin(body_arr, 229, 166, 261, 182, feather=3)
+    for x0, y0, x1, y1 in cfg.get("inpaint_boxes") or []:
+        body_arr = inpaint_region_with_skin(body_arr, x0, y0, x1, y1, feather=3)
 
-    body_img = Image.fromarray(body_arr)
-    body_img.save(out_dir / "body_base.png")
+    Image.fromarray(body_arr).save(parts_dir / "body_base.png")
 
     # 4. Extract & scale Eye States from sheet
-    # Sheet eye boxes (exclude text labels below y=170):
-    # Open: x:508..652, y:104..169
-    # Half: x:674..816, y:104..166
-    # Wink: x:840..982, y:104..169
-    eye_boxes = {
-        "eye_open": (508, 104, 652, 169),
-        "eye_half": (674, 104, 816, 166),
-        "eye_wink": (840, 104, 982, 169),
-    }
-    eye_meta = {}
-    for name, (x0, y0, x1, y1) in eye_boxes.items():
-        sub = sheet_arr[y0:y1, x0:x1].copy()
-        img, (ox, oy) = crop_tight(sub, pad=1)
-        scaled = scale_sprite(img, EXPR_SCALE)
-        scaled.save(out_dir / f"{name}.png")
-        eye_meta[name] = {
-            "width": scaled.width,
-            "height": scaled.height,
-        }
+    eye_boxes = cfg.get("eye_boxes") or {}
+    eye_meta = _extract_scaled_sprites(sheet_arr, eye_boxes, expr_scale, parts_dir)
 
     # Create eye_closed by mirroring the closed left eye from eye_wink!
-    # In sheet coords, closed left eye in eye_wink is x:840..905, y:104..169
-    wink_raw = sheet_arr[104:169, 840:982].copy()
-    left_closed = wink_raw[:, :71]  # left half (closed eye)
-    right_closed = np.fliplr(left_closed)
-    both_closed = np.concatenate([left_closed, right_closed], axis=1)
-    closed_img, _ = crop_tight(both_closed, pad=1)
-    closed_scaled = scale_sprite(closed_img, EXPR_SCALE)
-    closed_scaled.save(out_dir / "eye_closed.png")
-    eye_meta["eye_closed"] = {"width": closed_scaled.width, "height": closed_scaled.height}
+    wink_box = eye_boxes.get("eye_wink")
+    if wink_box is not None:
+        wx0, wy0, wx1, wy1 = wink_box
+        wink_raw = sheet_arr[wy0:wy1, wx0:wx1].copy()
+        left_closed = wink_raw[:, : wink_raw.shape[1] // 2]
+        right_closed = np.fliplr(left_closed)
+        both_closed = np.concatenate([left_closed, right_closed], axis=1)
+        closed_img, _ = crop_tight(both_closed, pad=1)
+        closed_scaled = scale_sprite(closed_img, expr_scale)
+        closed_scaled.save(parts_dir / "eye_closed.png")
+        eye_meta["eye_closed"] = {"width": closed_scaled.width, "height": closed_scaled.height}
 
-    # 5. Extract & scale Mouth Shapes from sheet (exclude labels below y=328)
-    mouth_boxes = {
-        "mouth_neutral": (542, 298, 594, 320),
-        "mouth_happy": (658, 290, 712, 326),
-        "mouth_surprised": (787, 290, 818, 326),
-        "mouth_smile": (893, 298, 945, 320),
-    }
-    mouth_meta = {}
-    for name, (x0, y0, x1, y1) in mouth_boxes.items():
-        sub = sheet_arr[y0:y1, x0:x1].copy()
-        img, _ = crop_tight(sub, pad=1)
-        scaled = scale_sprite(img, EXPR_SCALE)
-        scaled.save(out_dir / f"{name}.png")
-        mouth_meta[name] = {"width": scaled.width, "height": scaled.height}
+    # 5. Extract & scale Mouth Shapes from sheet
+    mouth_meta = _extract_scaled_sprites(sheet_arr, cfg.get("mouth_boxes") or {}, expr_scale, parts_dir)
 
-    # 6. Extract & scale Front Hair + Headdress from sheet (x:660..830, y:440..641)
-    fh_sub = sheet_arr[440:641, 660:830].copy()
-    fh_img, _ = crop_tight(fh_sub, pad=1)
-    # Match front hair width to main character head/headdress width
-    fh_scaled = scale_sprite(fh_img, 0.8723)
-    fh_scaled.save(out_dir / "front_hair.png")
+    # 6. Extract & scale optional Front Hair + Headdress from sheet
+    fh_cfg = cfg.get("front_hair")
+    fh_box = fh_cfg.get("box") if isinstance(fh_cfg, dict) and "box" in fh_cfg else cfg.get("fh_box")
+    if _is_part_enabled(cfg, "front_hair") and fh_box is not None:
+        fx0, fy0, fx1, fy1 = fh_box
+        fh_sub = sheet_arr[fy0:fy1, fx0:fx1].copy()
+        fh_img, _ = crop_tight(fh_sub, pad=1)
+        fh_scaled = scale_sprite(fh_img, expr_scale)
+        fh_scaled.save(parts_dir / "front_hair.png")
+        fh_pivot = dict(cfg_pivots.get("front_hair") or {})
+        fh_pivot.update({"w": fh_scaled.width, "h": fh_scaled.height})
+        rig_pivots["front_hair"] = fh_pivot
 
     rig = {
         "canvas": {"width": char_w, "height": char_h},
-        "pivots": {
-            "body": {"x": 245, "y": 540},
-            "head": {"x": 243, "y": 195},
-            "twintail_left": {"x": 168, "y": 72, "x0": lt_x, "y0": lt_y, "w": lt_img.width, "h": lt_img.height},
-            "twintail_right": {"x": 318, "y": 72, "x0": rt_x, "y0": rt_y, "w": rt_img.width, "h": rt_img.height},
-            "eyes": {"cx": 243, "cy": 134},
-            "mouth": {"cx": 245, "cy": 173},
-            "front_hair": {"cx": 243, "cy": 108, "w": fh_scaled.width, "h": fh_scaled.height},
-        },
+        "pivots": rig_pivots,
         "eyes": eye_meta,
         "mouths": mouth_meta,
+        "hitboxes": copy.deepcopy(cfg.get("hitboxes") or {}),
+        "blush": copy.deepcopy(cfg.get("blush") or {}),
+        "shadow": copy.deepcopy(cfg.get("shadow") or {}),
     }
-    (out_dir / "rig.json").write_text(json.dumps(rig, indent=2), encoding="utf-8")
+    rig_path.write_text(json.dumps(rig, indent=2), encoding="utf-8")
     return rig
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Extract Live2D parts from a character sheet PNG.")
     parser.add_argument("--input", "-i", type=Path, required=True, help="Path to source RGBA sprite sheet PNG")
-    parser.add_argument("--output", "-o", type=Path, default=ASSETS_DIR, help="Output assets directory")
+    parser.add_argument(
+        "--pack-dir",
+        "-p",
+        type=Path,
+        default=DEFAULT_PACK_DIR,
+        help="Target character pack directory (writes parts/ and rig.json)",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        type=Path,
+        default=None,
+        help="Legacy output directory override (writes PNGs and rig.json directly here)",
+    )
+    parser.add_argument(
+        "--layout",
+        "-l",
+        type=Path,
+        default=None,
+        help="Optional layout JSON file overriding crop boxes, seams, and pivots",
+    )
     args = parser.parse_args()
-    rig_data = extract_all(args.input, args.output)
+    layout_cfg = load_layout_config(args.layout)
+    rig_data = extract_all(args.input, out_dir=args.output, layout=layout_cfg, pack_dir=args.pack_dir)
     print("Extracted parts successfully:")
     print(json.dumps(rig_data, indent=2))
