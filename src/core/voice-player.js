@@ -155,15 +155,20 @@ export function createVoicePlayer() {
         audio.src = audioSrc;
         audio.currentTime = 0;
         audio.playbackRate = playbackRate;
+        if (myToken !== playbackToken) {
+          return { mode: "cancelled" };
+        }
         activeAudioToken = myToken;
         await audio.play();
         if (myToken !== playbackToken) {
-          try {
-            audio.pause?.();
-          } catch {
-            // Ignore pause errors during cancellation
+          if (activeAudioToken === myToken) {
+            try {
+              audio.pause?.();
+            } catch {
+              // Ignore pause errors during cancellation
+            }
+            voicePlaying = false;
           }
-          voicePlaying = false;
           return { mode: "cancelled" };
         }
         voicePlaying = true;
@@ -172,7 +177,9 @@ export function createVoicePlayer() {
         if (myToken !== playbackToken) {
           return { mode: "cancelled" };
         }
-        voicePlaying = false;
+        if (activeAudioToken === myToken) {
+          voicePlaying = false;
+        }
       }
     }
 
@@ -326,6 +333,7 @@ export function createVoicePlayer() {
     voiceSource = null;
     voiceAnalyser = null;
     voiceData = null;
+    activeAudioToken = 0;
   }
 
   return {

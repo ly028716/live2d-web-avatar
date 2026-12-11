@@ -752,6 +752,113 @@ test("createVoicePlayer ignores stale TTS callbacks and interrupted async audio.
   }
 });
 
+test("createVoicePlayer preserves new audio playback when earlier audio.play() resolves late", async () => {
+  const origAudio = globalThis.Audio;
+  const origAudioCtx = globalThis.AudioContext;
+
+  let resolvePlayA = null;
+  let resolvePlayB = null;
+  let pauseEvents = [];
+  let audioInstance = null;
+
+  globalThis.Audio = class MockRaceAudio {
+    constructor() {
+      this.listeners = {};
+      this.src = "";
+      this.playbackRate = 1;
+      audioInstance = this;
+    }
+    addEventListener(ev, fn) {
+      this.listeners[ev] = fn;
+    }
+    pause() {
+      pauseEvents.push(this.src);
+    }
+    play() {
+      const currentSrc = this.src;
+      return new Promise((resolve) => {
+        if (currentSrc === "./a.mp3") {
+          resolvePlayA = resolve;
+        } else {
+          resolvePlayB = resolve;
+        }
+      });
+    }
+  };
+
+  globalThis.AudioContext = class MockAudioContext {
+    constructor() {
+      this.state = "running";
+    }
+    createMediaElementSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 256,
+        frequencyBinCount: 32,
+        connect() {},
+        getByteFrequencyData(arr) {
+          arr.fill(73);
+        },
+      };
+    }
+    async close() {}
+  };
+
+  try {
+    const player = createVoicePlayer();
+
+    let endedA = false;
+    let endedB = false;
+    const promiseA = player.playLine({
+      text: "A",
+      audioSrc: "./a.mp3",
+      onEnd: () => {
+        endedA = true;
+      },
+    });
+    assert.ok(typeof resolvePlayA === "function");
+
+    const promiseB = player.playLine({
+      text: "B",
+      audioSrc: "./b.mp3",
+      onEnd: () => {
+        endedB = true;
+      },
+    });
+    assert.ok(typeof resolvePlayB === "function");
+
+    // B resolves and starts playing first
+    resolvePlayB();
+    const resB = await promiseB;
+    assert.equal(resB.mode, "audio");
+    assert.equal(player.isPlaying(), true);
+
+    const pausesBeforeLateA = pauseEvents.length;
+
+    // A resolves late after B has taken over
+    resolvePlayA();
+    const resA = await promiseA;
+    assert.equal(resA.mode, "cancelled");
+
+    // B must remain playing and NOT be paused by A's cancellation branch
+    assert.equal(pauseEvents.length, pausesBeforeLateA);
+    assert.equal(player.isPlaying(), true);
+    assert.equal(player.sampleLipLevel(performance.now()), 0.5);
+    assert.equal(endedA, false);
+    assert.equal(endedB, false);
+
+    // B's ended event still fires normally
+    audioInstance.listeners.ended?.();
+    assert.equal(endedB, true);
+    assert.equal(player.isPlaying(), false);
+  } finally {
+    globalThis.Audio = origAudio;
+    globalThis.AudioContext = origAudioCtx;
+  }
+});
+
 test("recordCanvasLoop rejects on missing URL.createObjectURL or MediaRecorder constructor error and stops tracks", async () => {
   const origRecorder = globalThis.MediaRecorder;
   const origCreateUrl = globalThis.URL?.createObjectURL;
