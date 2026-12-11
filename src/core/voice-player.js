@@ -52,12 +52,29 @@ export function createVoicePlayer() {
   let synthFallbackTimer = null;
   let activeOnEnd = null;
 
+  let disposed = false;
   let micActive = false;
+  let micToken = 0;
+  let micPendingPromise = null;
   let micStream = null;
   let micAudioCtx = null;
   let micSource = null;
   let micAnalyser = null;
   let micData = null;
+
+  function stopStreamTracks(stream) {
+    if (stream && typeof stream.getTracks === "function") {
+      for (const track of stream.getTracks()) {
+        track?.stop?.();
+      }
+    }
+  }
+
+  function closeAudioContext(ctx) {
+    if (ctx && typeof ctx.close === "function") {
+      Promise.resolve(ctx.close()).catch(() => {});
+    }
+  }
 
   function invokeOnEnd() {
     const cb = activeOnEnd;
@@ -229,7 +246,10 @@ export function createVoicePlayer() {
   }
 
   async function startMic() {
+    if (disposed) return { active: false };
     if (micActive) return true;
+    if (micPendingPromise) return micPendingPromise;
+
     const getUserMedia = globalThis.navigator?.mediaDevices?.getUserMedia;
     if (typeof getUserMedia !== "function") {
       throw new Error("当前环境不支持麦克风访问。");
@@ -240,25 +260,62 @@ export function createVoicePlayer() {
       throw new Error("当前环境不支持 AudioContext。");
     }
 
-    const stream = await getUserMedia.call(globalThis.navigator.mediaDevices, {
-      audio: true,
-    });
-    const ctx = new AudioCtx();
-    const src = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
+    const myMicToken = micToken;
+    const pending = (async () => {
+      let stream = null;
+      let ctx = null;
+      try {
+        stream = await getUserMedia.call(globalThis.navigator.mediaDevices, {
+          audio: true,
+        });
+        if (disposed || myMicToken !== micToken) {
+          stopStreamTracks(stream);
+          return { active: false };
+        }
 
-    micStream = stream;
-    micAudioCtx = ctx;
-    micSource = src;
-    micAnalyser = analyser;
-    micData = new Uint8Array(analyser.frequencyBinCount);
-    micActive = true;
-    return true;
+        ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+
+        if (disposed || myMicToken !== micToken) {
+          try {
+            src?.disconnect?.();
+            analyser?.disconnect?.();
+          } catch {
+            // Ignore disconnect errors
+          }
+          stopStreamTracks(stream);
+          closeAudioContext(ctx);
+          return { active: false };
+        }
+
+        micStream = stream;
+        micAudioCtx = ctx;
+        micSource = src;
+        micAnalyser = analyser;
+        micData = new Uint8Array(analyser.frequencyBinCount);
+        micActive = true;
+        return true;
+      } catch (err) {
+        stopStreamTracks(stream);
+        closeAudioContext(ctx);
+        throw err;
+      } finally {
+        if (micPendingPromise === pending) {
+          micPendingPromise = null;
+        }
+      }
+    })();
+
+    micPendingPromise = pending;
+    return pending;
   }
 
   function stopMic() {
+    micToken += 1;
+    micPendingPromise = null;
     micActive = false;
 
     try {
@@ -268,15 +325,8 @@ export function createVoicePlayer() {
       // Ignore disconnect errors
     }
 
-    if (micStream && typeof micStream.getTracks === "function") {
-      for (const track of micStream.getTracks()) {
-        track?.stop?.();
-      }
-    }
-
-    if (micAudioCtx && typeof micAudioCtx.close === "function") {
-      Promise.resolve(micAudioCtx.close()).catch(() => {});
-    }
+    stopStreamTracks(micStream);
+    closeAudioContext(micAudioCtx);
 
     micStream = null;
     micAudioCtx = null;
@@ -314,6 +364,7 @@ export function createVoicePlayer() {
   }
 
   function dispose() {
+    disposed = true;
     stopAll();
     stopMic();
 
@@ -324,9 +375,7 @@ export function createVoicePlayer() {
       // Ignore disconnect errors
     }
 
-    if (voiceAudioCtx && typeof voiceAudioCtx.close === "function") {
-      Promise.resolve(voiceAudioCtx.close()).catch(() => {});
-    }
+    closeAudioContext(voiceAudioCtx);
 
     voiceAudio = null;
     voiceAudioCtx = null;

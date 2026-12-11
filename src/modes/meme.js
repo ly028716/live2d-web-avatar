@@ -511,12 +511,18 @@ export function createMemeMode() {
       setExportBusy(true, "🎬 正在录制 2s 动图 WebM...");
       exportWebmBtn.textContent = "⏳ 录制中 (2s)...";
       try {
-        await recordCanvasLoop({
+        const res = await recordCanvasLoop({
           canvas,
           durationMs: 2000,
           fps: 30,
           filename: `${packId}-meme.webm`,
         });
+        if (res?.url) {
+          const timer = setTimeout(() => {
+            globalThis.URL?.revokeObjectURL?.(res.url);
+          }, 1000);
+          timer?.unref?.();
+        }
         if (!mounted) return;
         exportFeedback.textContent = `✅ 已导出 ${packId}-meme.webm`;
         statusText.textContent = "2s 动图 WebM 导出完成";

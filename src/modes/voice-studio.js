@@ -14,6 +14,7 @@ const DEFAULT_RIG_WIDTH = 482;
 const DEFAULT_RIG_HEIGHT = 736;
 const DEFAULT_MAX_SPEECH_LENGTH = 120;
 const DEFAULT_STATUS_TEXT = "配音工坊就绪 · 选择预设台词、自定义文本或开启麦克风";
+const MIC_STATUS_TEXT = "🎙️ 麦克风实时口型同步中";
 
 /**
  * Sanitize custom speech text for TTS audition without touching DOM.
@@ -254,7 +255,9 @@ export function createVoiceStudioMode() {
           speechBubble.hidden = true;
         }
         state.expression = "default";
-        statusText.textContent = DEFAULT_STATUS_TEXT;
+        statusText.textContent = activeVoicePlayer?.isMicActive?.()
+          ? MIC_STATUS_TEXT
+          : DEFAULT_STATUS_TEXT;
       }, delayMs);
     }
 
@@ -388,7 +391,9 @@ export function createVoiceStudioMode() {
       voicePlayer?.stopAll?.();
       speechBubble.hidden = true;
       state.expression = "default";
-      statusText.textContent = DEFAULT_STATUS_TEXT;
+      statusText.textContent = activeVoicePlayer?.isMicActive?.()
+        ? MIC_STATUS_TEXT
+        : DEFAULT_STATUS_TEXT;
     });
 
     // Microphone toggle
@@ -402,30 +407,41 @@ export function createVoiceStudioMode() {
     syncMicButton(Boolean(voicePlayer?.isMicActive?.()));
 
     micBtn.addEventListener("click", async () => {
-      if (!voicePlayer) return;
+      if (!voicePlayer || micBtn.disabled) return;
+      if (micErrorTimer !== null) {
+        clearTimeout(micErrorTimer);
+        micErrorTimer = null;
+      }
       if (voicePlayer.isMicActive?.()) {
         voicePlayer.stopMic?.();
         syncMicButton(false);
+        statusText.textContent = DEFAULT_STATUS_TEXT;
         return;
       }
+      micBtn.disabled = true;
       try {
-        await voicePlayer.startMic?.();
-        if (!mounted) {
-          voicePlayer.stopMic?.();
+        const res = await voicePlayer.startMic?.();
+        if (!mounted || res?.active === false || !voicePlayer.isMicActive?.()) {
+          if (!mounted) {
+            voicePlayer.stopMic?.();
+          } else {
+            syncMicButton(false);
+          }
           return;
         }
         syncMicButton(true);
-        statusText.textContent = "🎙️ 麦克风实时口型同步中";
+        statusText.textContent = MIC_STATUS_TEXT;
       } catch {
         if (!mounted) return;
         micBtn.textContent = "⚠️ 无法访问麦克风";
-        if (micErrorTimer !== null) {
-          clearTimeout(micErrorTimer);
-        }
         micErrorTimer = setTimeout(() => {
           micErrorTimer = null;
           if (mounted) syncMicButton(false);
         }, 2000);
+      } finally {
+        if (mounted) {
+          micBtn.disabled = false;
+        }
       }
     });
 

@@ -31,6 +31,7 @@ import {
   MODE_CATALOG,
   resolveTargetMode,
   switchMode,
+  applyPackTheme,
 } from "../src/main.js";
 import { EXPRESSIONS, computeLayerTransforms, resolveExpressionState } from "../src/rig.js";
 
@@ -1182,4 +1183,488 @@ test("switchMode unmounts current controller strictly before mounting target con
     { type: "vtuber:unmount" },
     { type: "meme:mount", el: container, ctx: context },
   ]);
+});
+
+test("createVoicePlayer.startMic deduplicates concurrent calls, stops late streams after stopMic/dispose, and cleans up on error", async () => {
+  const origAudioCtx = globalThis.AudioContext;
+  const origNavigator = globalThis.navigator;
+
+  let getUserMediaCalls = 0;
+  let pendingResolvers = [];
+  let stoppedTracks = 0;
+  let closedAudioCtxCount = 0;
+  let createdAudioCtxCount = 0;
+  let shouldThrowOnMediaStreamSource = false;
+
+  globalThis.AudioContext = class MockMicAudioContext {
+    constructor() {
+      createdAudioCtxCount++;
+      this.state = "running";
+    }
+    createMediaStreamSource() {
+      if (shouldThrowOnMediaStreamSource) {
+        throw new Error("MediaStreamSource failed");
+      }
+      return { connect() {}, disconnect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 256,
+        frequencyBinCount: 32,
+        connect() {},
+        disconnect() {},
+        getByteFrequencyData() {},
+      };
+    }
+    async close() {
+      closedAudioCtxCount++;
+    }
+  };
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia() {
+          getUserMediaCalls++;
+          return new Promise((resolve) => {
+            pendingResolvers.push(() => {
+              resolve({
+                getTracks() {
+                  return [{ stop: () => stoppedTracks++ }];
+                },
+              });
+            });
+          });
+        },
+      },
+    },
+  });
+
+  try {
+    // 1. Concurrent startMic() calls reuse pending promise and only call getUserMedia once
+    const player1 = createVoicePlayer();
+    const pA = player1.startMic();
+    const pB = player1.startMic();
+    assert.equal(getUserMediaCalls, 1);
+    assert.equal(pendingResolvers.length, 1);
+
+    pendingResolvers.shift()();
+    await Promise.all([pA, pB]);
+    assert.equal(player1.isMicActive(), true);
+    assert.equal(createdAudioCtxCount, 1);
+    player1.stopMic();
+    assert.equal(stoppedTracks, 1);
+    assert.equal(closedAudioCtxCount, 1);
+
+    // 2a. stopMic() while getUserMedia is pending stops stream immediately on resolve
+    const player2 = createVoicePlayer();
+    const pStopRace = player2.startMic();
+    assert.equal(getUserMediaCalls, 2);
+    player2.stopMic();
+
+    const ctxCountBeforeResolve = createdAudioCtxCount;
+    pendingResolvers.shift()();
+    const stopRaceRes = await pStopRace;
+    assert.deepEqual(stopRaceRes, { active: false });
+    assert.equal(player2.isMicActive(), false);
+    assert.equal(stoppedTracks, 2);
+    assert.equal(createdAudioCtxCount, ctxCountBeforeResolve);
+
+    // 2b. dispose() while getUserMedia is pending stops stream immediately on resolve
+    const player3 = createVoicePlayer();
+    const pDisposeRace = player3.startMic();
+    assert.equal(getUserMediaCalls, 3);
+    player3.dispose();
+
+    pendingResolvers.shift()();
+    const disposeRaceRes = await pDisposeRace;
+    assert.deepEqual(disposeRaceRes, { active: false });
+    assert.equal(player3.isMicActive(), false);
+    assert.equal(stoppedTracks, 3);
+    assert.equal(createdAudioCtxCount, ctxCountBeforeResolve);
+
+    // 3. createMediaStreamSource throws -> stops stream tracks and closes AudioContext
+    const player4 = createVoicePlayer();
+    shouldThrowOnMediaStreamSource = true;
+    const pFail = player4.startMic();
+    assert.equal(getUserMediaCalls, 4);
+    pendingResolvers.shift()();
+    await assert.rejects(
+      () => pFail,
+      (err) => err instanceof Error && /MediaStreamSource failed/.test(err.message)
+    );
+    assert.equal(player4.isMicActive(), false);
+    assert.equal(stoppedTracks, 4);
+    assert.equal(closedAudioCtxCount, 2);
+  } finally {
+    globalThis.AudioContext = origAudioCtx;
+    if (origNavigator === undefined) {
+      delete globalThis.navigator;
+    } else {
+      Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: origNavigator,
+      });
+    }
+  }
+});
+
+test("applyPackTheme sets valid hex accent/soft and removes properties when accent is missing or invalid", () => {
+  const props = new Map();
+  const rootEl = {
+    style: {
+      setProperty(k, v) {
+        props.set(k, v);
+      },
+      removeProperty(k) {
+        props.delete(k);
+      },
+    },
+  };
+
+  applyPackTheme({ manifest: { theme: { accent: "#ff6b8b" } } }, rootEl);
+  assert.equal(props.get("--accent"), "#ff6b8b");
+  assert.equal(props.get("--accent-soft"), "rgba(255, 107, 139, 0.18)");
+
+  // Missing accent resets both CSS variables
+  applyPackTheme({ manifest: {} }, rootEl);
+  assert.equal(props.has("--accent"), false);
+  assert.equal(props.has("--accent-soft"), false);
+
+  // Valid 3-digit hex sets both, then invalid non-hex clears both
+  applyPackTheme({ manifest: { theme: { accent: "#abc" } } }, rootEl);
+  assert.equal(props.get("--accent"), "#abc");
+  assert.equal(props.get("--accent-soft"), "rgba(170, 187, 204, 0.18)");
+
+  applyPackTheme({ manifest: { theme: { accent: "not-a-hex" } } }, rootEl);
+  assert.equal(props.has("--accent"), false);
+  assert.equal(props.has("--accent-soft"), false);
+});
+
+function createMockModeDom() {
+  const byId = new Map();
+
+  function makeElement(tagName = "div") {
+    const classes = new Set();
+    const listeners = new Map();
+    const children = [];
+    const el = {
+      tagName: tagName.toUpperCase(),
+      id: "",
+      type: "",
+      value: "",
+      textContent: "",
+      hidden: false,
+      disabled: false,
+      checked: true,
+      dataset: {},
+      style: {},
+      children,
+      classList: {
+        toggle(cls, force) {
+          if (force === undefined) {
+            if (classes.has(cls)) {
+              classes.delete(cls);
+              return false;
+            }
+            classes.add(cls);
+            return true;
+          }
+          if (force) classes.add(cls);
+          else classes.delete(cls);
+          return Boolean(force);
+        },
+        contains(cls) {
+          return classes.has(cls);
+        },
+      },
+      set className(val) {
+        classes.clear();
+        for (const c of String(val || "").split(/\s+/).filter(Boolean)) {
+          classes.add(c);
+        }
+      },
+      get className() {
+        return Array.from(classes).join(" ");
+      },
+      appendChild(child) {
+        children.push(child);
+        return child;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event = {}) {
+        const payload = { target: el, preventDefault() {}, ...event };
+        for (const fn of listeners.get(type) || []) {
+          fn(payload);
+        }
+      },
+      getContext() {
+        return null;
+      },
+      getBoundingClientRect() {
+        return { left: 0, top: 0, width: 482, height: 736 };
+      },
+    };
+    return el;
+  }
+
+  function registerId(id, tagName = "div") {
+    const el = makeElement(tagName);
+    el.id = id;
+    byId.set(id, el);
+    return el;
+  }
+
+  const doc = {
+    createElement(tag) {
+      return makeElement(tag);
+    },
+  };
+
+  let htmlValue = "";
+  const container = {
+    ownerDocument: doc,
+    get innerHTML() {
+      return htmlValue;
+    },
+    set innerHTML(val) {
+      htmlValue = val;
+      byId.clear();
+      const idRe = /<([a-z0-9-]+)[^>]*\bid="([^"]+)"/gi;
+      let match;
+      while ((match = idRe.exec(val)) !== null) {
+        registerId(match[2], match[1]);
+      }
+    },
+    querySelector(sel) {
+      if (typeof sel === "string" && sel.startsWith("#")) {
+        return byId.get(sel.slice(1)) || null;
+      }
+      return null;
+    },
+  };
+
+  return { container, byId };
+}
+
+test("createVtuberMode disables micBtn while pending, resets status on manual expression, and guards playLine bubble with speechToken", async () => {
+  const { container, byId } = createMockModeDom();
+  const mode = createVtuberMode();
+
+  let resolveMic;
+  let micActive = false;
+  let playLineOnEnd = null;
+  const mockVoicePlayer = {
+    isMicActive: () => micActive,
+    startMic() {
+      return new Promise((resolve) => {
+        resolveMic = () => {
+          micActive = true;
+          resolve(true);
+        };
+      });
+    },
+    stopMic() {
+      micActive = false;
+    },
+    stopAll() {},
+    sampleLipLevel: () => 0,
+    playLine({ onEnd }) {
+      playLineOnEnd = onEnd;
+      return Promise.resolve({ mode: "tts" });
+    },
+  };
+
+  mode.mount(container, {
+    pack: {
+      manifest: {
+        id: "test-pack",
+        name: "Test",
+        voices: [{ id: "v1", text: "台词一", expression: "happy" }],
+      },
+      rig: { canvas: { width: 482, height: 736 }, hitboxes: { head: { x0: 155, y0: 20, x1: 330, y1: 215 } } },
+      images: {},
+    },
+    voicePlayer: mockVoicePlayer,
+  });
+
+  try {
+    const micBtn = byId.get("micBtn");
+    const statusText = byId.get("statusText");
+    const canvas = byId.get("avatarCanvas");
+    const speechBubble = byId.get("speechBubble");
+    const exprGrid = byId.get("expressionGrid");
+    const voiceList = byId.get("voiceList");
+
+    // 1. micBtn disabled while startMic() is pending, re-enabled in finally
+    micBtn.dispatch("click");
+    assert.equal(micBtn.disabled, true);
+    resolveMic();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(micBtn.disabled, false);
+    assert.equal(micBtn.classList.contains("active"), true);
+
+    // 2. Play a voice line, then trigger 3-hit pat combo -> old playLine onEnd must NOT hide pat bubble
+    voiceList.children[0].dispatch("click");
+    assert.equal(speechBubble.hidden, false);
+    assert.equal(speechBubble.textContent, "台词一");
+    assert.equal(typeof playLineOnEnd, "function");
+
+    // 3 head pats inside head hitbox (rx ~ 240, ry ~ 100)
+    canvas.dispatch("pointerdown", { clientX: 241, clientY: 100 });
+    canvas.dispatch("pointerdown", { clientX: 241, clientY: 100 });
+    canvas.dispatch("pointerdown", { clientX: 241, clientY: 100 });
+    assert.equal(speechBubble.hidden, false);
+    assert.match(speechBubble.textContent, /摸头/);
+    assert.match(statusText.textContent, /3 连击/);
+
+    // Old voice onEnd fires late: must NOT schedule hideBubbleAfter(700) to close the pat bubble early
+    playLineOnEnd();
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(speechBubble.hidden, false);
+
+    // 3. setManualExpression resets statusText to DEFAULT_STATUS_TEXT
+    exprGrid.children[0].dispatch("click");
+    assert.equal(statusText.textContent, "鼠标跟随中 · 点击头部摸头 / 点击双马尾互动");
+  } finally {
+    mode.unmount();
+  }
+});
+
+test("createVoiceStudioMode disables micBtn while pending, restores statusText on mic stop, and preserves mic status after speech bubble hides", async () => {
+  const { container, byId } = createMockModeDom();
+  const mode = createVoiceStudioMode();
+
+  let resolveMic;
+  let micActive = false;
+  let playLineOnEnd = null;
+  const mockVoicePlayer = {
+    isMicActive: () => micActive,
+    startMic() {
+      return new Promise((resolve) => {
+        resolveMic = () => {
+          micActive = true;
+          resolve(true);
+        };
+      });
+    },
+    stopMic() {
+      micActive = false;
+    },
+    stopAll() {},
+    sampleLipLevel: () => 0,
+    playLine({ onEnd }) {
+      playLineOnEnd = onEnd;
+      return Promise.resolve({ mode: "tts" });
+    },
+  };
+
+  mode.mount(container, {
+    pack: {
+      manifest: {
+        id: "test-pack",
+        name: "Test",
+        voices: [{ id: "v1", text: "测试台词", expression: "happy" }],
+      },
+      rig: { canvas: { width: 482, height: 736 } },
+      images: {},
+    },
+    voicePlayer: mockVoicePlayer,
+  });
+
+  try {
+    const micBtn = byId.get("studioMicBtn");
+    const statusText = byId.get("voiceStatusText");
+    const voiceList = byId.get("studioVoiceList");
+    const speechBubble = byId.get("voiceSpeechBubble");
+
+    // 1. micBtn disabled while pending
+    micBtn.dispatch("click");
+    assert.equal(micBtn.disabled, true);
+    resolveMic();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(micBtn.disabled, false);
+    assert.equal(statusText.textContent, "🎙️ 麦克风实时口型同步中");
+
+    // 2. Audition a voice while mic is active -> after bubble hides, mic status is preserved
+    const playBtn = voiceList.children[0].children[1];
+    playBtn.dispatch("click");
+    assert.equal(speechBubble.hidden, false);
+    playLineOnEnd();
+    await new Promise((r) => setTimeout(r, 760));
+    assert.equal(speechBubble.hidden, true);
+    assert.equal(statusText.textContent, "🎙️ 麦克风实时口型同步中");
+
+    // 3. Clicking micBtn to turn mic off restores DEFAULT_STATUS_TEXT
+    micBtn.dispatch("click");
+    assert.equal(micActive, false);
+    assert.equal(
+      statusText.textContent,
+      "配音工坊就绪 · 选择预设台词、自定义文本或开启麦克风"
+    );
+  } finally {
+    mode.unmount();
+  }
+});
+
+test("createMemeMode revokes WebM blob URL after exportWebmBtn succeeds", async () => {
+  const origDoc = globalThis.document;
+  const origRecorder = globalThis.MediaRecorder;
+  const origCreateUrl = globalThis.URL.createObjectURL;
+  const origRevokeUrl = globalThis.URL.revokeObjectURL;
+
+  const revokedUrls = [];
+  globalThis.URL.createObjectURL = () => "blob:meme-webm-99";
+  globalThis.URL.revokeObjectURL = (url) => revokedUrls.push(url);
+  globalThis.document = {
+    createElement() {
+      return { href: "", download: "", click() {}, remove() {} };
+    },
+    body: { appendChild() {} },
+  };
+  globalThis.MediaRecorder = class FastMemeRecorder {
+    static isTypeSupported() {
+      return true;
+    }
+    constructor(stream, opts) {
+      this.mimeType = opts?.mimeType || "video/webm";
+      this.state = "inactive";
+    }
+    start() {
+      this.state = "recording";
+      this.ondataavailable?.({ data: new Blob(["x"], { type: this.mimeType }) });
+      queueMicrotask(() => this.stop());
+    }
+    stop() {
+      if (this.state === "inactive") return;
+      this.state = "inactive";
+      this.onstop?.();
+    }
+  };
+
+  const { container, byId } = createMockModeDom();
+  const mode = createMemeMode();
+  mode.mount(container, {
+    pack: { manifest: { id: "meme-pack", name: "Meme" }, rig: {}, images: {} },
+  });
+
+  try {
+    const canvas = byId.get("memeCanvas");
+    canvas.captureStream = () => ({ getTracks: () => [{ stop() {} }] });
+    const exportWebmBtn = byId.get("exportWebmBtn");
+
+    exportWebmBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.ok(revokedUrls.includes("blob:meme-webm-99"));
+  } finally {
+    mode.unmount();
+    globalThis.document = origDoc;
+    globalThis.MediaRecorder = origRecorder;
+    globalThis.URL.createObjectURL = origCreateUrl;
+    globalThis.URL.revokeObjectURL = origRevokeUrl;
+  }
 });

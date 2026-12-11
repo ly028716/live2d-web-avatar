@@ -153,6 +153,38 @@ class ExtractPartsTests(unittest.TestCase):
             self.assertNotIn("twintail_left", rig["pivots"])
             self.assertNotIn("twintail_right", rig["pivots"])
 
+    def test_extract_all_preserves_custom_eye_closed_from_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            sheet_path = _make_synthetic_sheet(tmp_root / "sheet.png")
+
+            # Add a distinct custom eye_closed region (40x20 green block) outside existing boxes
+            sheet = Image.open(sheet_path).convert("RGBA")
+            arr = np.array(sheet)
+            arr[200:220, 520:560] = [10, 210, 40, 255]
+            Image.fromarray(arr, mode="RGBA").save(sheet_path)
+
+            pack_dir = tmp_root / "custom-eye-closed"
+            layout = {
+                "eye_boxes": {
+                    "eye_closed": [518, 198, 562, 222],
+                }
+            }
+            rig = extract_parts.extract_all(sheet_path, pack_dir=pack_dir, layout=layout)
+
+            closed_path = pack_dir / "parts" / "eye_closed.png"
+            self.assertTrue(closed_path.is_file())
+            closed_img = Image.open(closed_path).convert("RGBA")
+            # Custom box is 42x22 after crop_tight(pad=1), scaled by 0.8723 -> ~37x19,
+            # whereas mirrored eye_wink is > 100px wide.
+            self.assertLess(closed_img.width, 60)
+            self.assertEqual(
+                rig["eyes"]["eye_closed"],
+                {"width": closed_img.width, "height": closed_img.height},
+            )
+            center_px = np.array(closed_img)[closed_img.height // 2, closed_img.width // 2]
+            self.assertGreater(int(center_px[1]), 180)
+
 
 def _run_coro_sync(coro):
     """Drive a non-blocking coroutine to completion without creating an event-loop socketpair."""

@@ -185,9 +185,11 @@ export function createVtuberMode() {
   let micErrorTimer = null;
   let resizeHandler = null;
   let keydownHandler = null;
+  let speechToken = 0;
 
   function unmount() {
     mounted = false;
+    speechToken += 1;
 
     if (rafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(rafId);
@@ -314,6 +316,9 @@ export function createVtuberMode() {
       state.prevExpression = exprKey;
       state.autoExpressionUntil = 0;
       syncExpressionButtons(exprKey);
+      if (statusText) {
+        statusText.textContent = DEFAULT_STATUS_TEXT;
+      }
     }
 
     function setTemporaryExpression(exprKey, untilMs) {
@@ -326,20 +331,21 @@ export function createVtuberMode() {
       syncExpressionButtons(exprKey);
     }
 
-    function hideBubbleAfter(delayMs) {
+    function hideBubbleAfter(delayMs, token = speechToken) {
       if (bubbleTimer !== null) {
         clearTimeout(bubbleTimer);
       }
       bubbleTimer = setTimeout(() => {
         bubbleTimer = null;
-        if (mounted && speechBubble) {
+        if (mounted && token === speechToken && speechBubble) {
           speechBubble.hidden = true;
         }
       }, delayMs);
     }
 
     function showBubble(text, hideDelayMs = null) {
-      if (!speechBubble) return;
+      const token = ++speechToken;
+      if (!speechBubble) return token;
       if (bubbleTimer !== null) {
         clearTimeout(bubbleTimer);
         bubbleTimer = null;
@@ -347,8 +353,9 @@ export function createVtuberMode() {
       speechBubble.textContent = text;
       speechBubble.hidden = false;
       if (Number.isFinite(hideDelayMs)) {
-        hideBubbleAfter(hideDelayMs);
+        hideBubbleAfter(hideDelayMs, token);
       }
+      return token;
     }
 
     function spawnParticles(rx, ry, count, spreadX = 70) {
@@ -395,7 +402,7 @@ export function createVtuberMode() {
           if (voice?.expression && EXPRESSIONS[voice.expression]) {
             setManualExpression(voice.expression);
           }
-          showBubble(text);
+          const token = showBubble(text);
           if (voicePlayer && typeof voicePlayer.playLine === "function") {
             voicePlayer
               .playLine({
@@ -403,14 +410,16 @@ export function createVtuberMode() {
                 audioSrc: voice?.audioUrl || undefined,
                 speedRate: 1.0,
                 onEnd: () => {
-                  if (mounted) hideBubbleAfter(700);
+                  if (!mounted || token !== speechToken) return;
+                  hideBubbleAfter(700, token);
                 },
               })
               .catch(() => {
-                if (mounted) hideBubbleAfter(1800);
+                if (!mounted || token !== speechToken) return;
+                hideBubbleAfter(1800, token);
               });
           } else {
-            hideBubbleAfter(1800);
+            hideBubbleAfter(1800, token);
           }
         });
         voiceList.appendChild(btn);
@@ -428,29 +437,39 @@ export function createVtuberMode() {
     syncMicButton(Boolean(voicePlayer?.isMicActive?.()));
 
     micBtn.addEventListener("click", async () => {
-      if (!voicePlayer) return;
+      if (!voicePlayer || micBtn.disabled) return;
+      if (micErrorTimer !== null) {
+        clearTimeout(micErrorTimer);
+        micErrorTimer = null;
+      }
       if (voicePlayer.isMicActive?.()) {
         voicePlayer.stopMic?.();
         syncMicButton(false);
         return;
       }
+      micBtn.disabled = true;
       try {
-        await voicePlayer.startMic?.();
-        if (!mounted) {
-          voicePlayer.stopMic?.();
+        const res = await voicePlayer.startMic?.();
+        if (!mounted || res?.active === false || !voicePlayer.isMicActive?.()) {
+          if (!mounted) {
+            voicePlayer.stopMic?.();
+          } else {
+            syncMicButton(false);
+          }
           return;
         }
         syncMicButton(true);
       } catch {
         if (!mounted) return;
         micBtn.textContent = "⚠️ 无法访问麦克风";
-        if (micErrorTimer !== null) {
-          clearTimeout(micErrorTimer);
-        }
         micErrorTimer = setTimeout(() => {
           micErrorTimer = null;
           if (mounted) syncMicButton(false);
         }, 2000);
+      } finally {
+        if (mounted) {
+          micBtn.disabled = false;
+        }
       }
     });
 

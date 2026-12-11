@@ -43,9 +43,10 @@ export function exportCanvasPng(canvas, filename = "avatar.png") {
       const url = globalThis.URL.createObjectURL(blob);
       triggerDownload(url, filename);
       if (typeof globalThis.URL?.revokeObjectURL === "function") {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           globalThis.URL.revokeObjectURL(url);
         }, 1000);
+        timer?.unref?.();
       }
       resolve(blob);
     }, "image/png");

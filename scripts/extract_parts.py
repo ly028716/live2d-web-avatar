@@ -290,9 +290,9 @@ def extract_all(
     eye_boxes = cfg.get("eye_boxes") or {}
     eye_meta = _extract_scaled_sprites(sheet_arr, eye_boxes, expr_scale, parts_dir)
 
-    # Create eye_closed by mirroring the closed left eye from eye_wink!
+    # Create eye_closed by mirroring the closed left eye from eye_wink if not explicitly configured
     wink_box = eye_boxes.get("eye_wink")
-    if wink_box is not None:
+    if "eye_closed" not in eye_meta and wink_box is not None:
         wx0, wy0, wx1, wy1 = wink_box
         wink_raw = sheet_arr[wy0:wy1, wx0:wx1].copy()
         left_closed = wink_raw[:, : wink_raw.shape[1] // 2]

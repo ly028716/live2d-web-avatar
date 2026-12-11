@@ -106,15 +106,21 @@ function hexToSoftRgba(hex, alpha = 0.18) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function applyPackTheme(pack, rootEl) {
+/**
+ * Apply character pack theme accent variables or reset to stylesheet defaults.
+ */
+export function applyPackTheme(pack, rootEl) {
   if (!rootEl?.style) return;
-  const accent = pack?.manifest?.theme?.accent;
-  if (typeof accent === "string" && accent.trim()) {
-    rootEl.style.setProperty("--accent", accent.trim());
-    const soft = hexToSoftRgba(accent.trim(), 0.18);
-    if (soft) {
-      rootEl.style.setProperty("--accent-soft", soft);
-    }
+  const rawAccent = pack?.manifest?.theme?.accent;
+  const trimmed = typeof rawAccent === "string" ? rawAccent.trim() : "";
+  const soft = trimmed ? hexToSoftRgba(trimmed, 0.18) : null;
+  if (soft) {
+    const normalizedAccent = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+    rootEl.style.setProperty("--accent", normalizedAccent);
+    rootEl.style.setProperty("--accent-soft", soft);
+  } else {
+    rootEl.style.removeProperty("--accent");
+    rootEl.style.removeProperty("--accent-soft");
   }
 }
 
