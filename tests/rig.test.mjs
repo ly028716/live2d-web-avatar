@@ -5,6 +5,8 @@ import {
   computeBlinkEyeKey,
   resolveExpressionState,
   computeLayerTransforms,
+  computeLipLevelFromSpectrum,
+  pickPreferredVoice,
 } from "../src/rig.js";
 
 test("stepSpring converges toward target", () => {
@@ -39,5 +41,27 @@ test("computeLayerTransforms produces 2.5D parallax offsets", () => {
   const rightLook = computeLayerTransforms({ time: 0, lookX: 1, lookY: -1 });
   assert.ok(rightLook.head.offsetX > rightLook.body.offsetX);
   assert.ok(rightLook.eyes.offsetX > rightLook.mouth.offsetX);
+  assert.ok(rightLook.frontHair.offsetX > rightLook.eyes.offsetX);
+  assert.ok(rightLook.frontHair.offsetY < 0);
   assert.ok(rightLook.head.rotate > 0);
+});
+
+test("computeLipLevelFromSpectrum normalizes and clamps frequency bins", () => {
+  assert.equal(computeLipLevelFromSpectrum(new Uint8Array(32).fill(0)), 0);
+  assert.equal(computeLipLevelFromSpectrum(new Uint8Array(32).fill(73)), 0.5);
+  assert.equal(computeLipLevelFromSpectrum(new Uint8Array(32).fill(255)), 1);
+  assert.equal(computeLipLevelFromSpectrum([]), 0);
+});
+
+test("pickPreferredVoice prefers natural cute Chinese female voices", () => {
+  const voices = [
+    { name: "Microsoft Kangkang - Chinese (Simplified, PRC)", lang: "zh-CN" },
+    { name: "Microsoft Huihui - Chinese (Simplified, PRC)", lang: "zh-CN" },
+    { name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", lang: "zh-CN" },
+    { name: "Microsoft Xiaoyi Online (Natural) - Chinese (Mainland)", lang: "zh-CN" },
+    { name: "Google US English", lang: "en-US" },
+  ];
+  const picked = pickPreferredVoice(voices);
+  assert.equal(picked?.name, "Microsoft Xiaoyi Online (Natural) - Chinese (Mainland)");
+  assert.equal(pickPreferredVoice([{ name: "English", lang: "en-US" }]), null);
 });

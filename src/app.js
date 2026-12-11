@@ -4,12 +4,15 @@ import {
   stepSpring,
   resolveExpressionState,
   computeLayerTransforms,
+  computeLipLevelFromSpectrum,
+  pickPreferredVoice,
 } from "./rig.js";
 
 const PART_NAMES = [
   "body_base",
   "twintail_left",
   "twintail_right",
+  "front_hair",
   "eye_open",
   "eye_half",
   "eye_wink",
@@ -71,6 +74,9 @@ async function main() {
     blinkStart: -1,
     blinkDuration: 190,
     synthSpeechUntil: 0,
+    voicePlaying: false,
+    voiceAnalyser: null,
+    voiceData: null,
     lipLevel: 0,
     trackEnabled: true,
     blinkEnabled: true,
@@ -114,13 +120,39 @@ async function main() {
     });
   });
 
-  // Speech lines
+  // Speech lines (pre-generated cute neural voice + Web Audio lip-sync, with browser TTS fallback)
   let bubbleTimer = null;
-  function speakLine(text) {
-    speechBubble.textContent = text;
-    speechBubble.hidden = false;
-    clearTimeout(bubbleTimer);
+  const voiceAudio = new Audio();
+  voiceAudio.preload = "auto";
+  let voiceAudioCtx = null;
 
+  function ensureVoiceAnalyser() {
+    if (state.voiceAnalyser) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    voiceAudioCtx = new AudioCtx();
+    const src = voiceAudioCtx.createMediaElementSource(voiceAudio);
+    const analyser = voiceAudioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    analyser.connect(voiceAudioCtx.destination);
+    state.voiceAnalyser = analyser;
+    state.voiceData = new Uint8Array(analyser.frequencyBinCount);
+  }
+
+  function hideBubbleAfter(delayMs) {
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => {
+      speechBubble.hidden = true;
+    }, delayMs);
+  }
+
+  voiceAudio.addEventListener("ended", () => {
+    state.voicePlaying = false;
+    hideBubbleAfter(700);
+  });
+
+  function speakWithSpeechSynthesis(text) {
     const durationMs = Math.max(1800, text.length * 145);
     state.synthSpeechUntil = performance.now() + durationMs;
 
@@ -128,7 +160,9 @@ async function main() {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "zh-CN";
-      utter.pitch = 1.25;
+      const preferred = pickPreferredVoice(window.speechSynthesis.getVoices(), "zh");
+      if (preferred) utter.voice = preferred;
+      utter.pitch = 1.15;
       utter.rate = 1.02;
       utter.onend = () => {
         state.synthSpeechUntil = 0;
@@ -136,13 +170,40 @@ async function main() {
       window.speechSynthesis.speak(utter);
     }
 
-    bubbleTimer = setTimeout(() => {
-      speechBubble.hidden = true;
-    }, durationMs + 700);
+    hideBubbleAfter(durationMs + 700);
+  }
+
+  async function speakLine(text, voiceKey) {
+    speechBubble.textContent = text;
+    speechBubble.hidden = false;
+    clearTimeout(bubbleTimer);
+    state.synthSpeechUntil = 0;
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    if (voiceKey) {
+      try {
+        ensureVoiceAnalyser();
+        if (voiceAudioCtx && voiceAudioCtx.state === "suspended") {
+          await voiceAudioCtx.resume();
+        }
+        voiceAudio.pause();
+        voiceAudio.src = `./assets/voices/${voiceKey}.mp3`;
+        voiceAudio.currentTime = 0;
+        await voiceAudio.play();
+        state.voicePlaying = true;
+        return;
+      } catch {
+        state.voicePlaying = false;
+      }
+    }
+
+    speakWithSpeechSynthesis(text);
   }
 
   document.querySelectorAll(".voice-btn").forEach((btn) => {
-    btn.addEventListener("click", () => speakLine(btn.dataset.line));
+    btn.addEventListener("click", () => speakLine(btn.dataset.line, btn.dataset.voice));
   });
 
   // Microphone lip-sync
@@ -327,9 +388,10 @@ async function main() {
     let targetLip = 0;
     if (state.micActive && state.micAnalyser) {
       state.micAnalyser.getByteFrequencyData(state.micData);
-      let sum = 0;
-      for (let i = 2; i < 28; i++) sum += state.micData[i];
-      targetLip = clamp((sum / 26 - 18) / 110, 0, 1);
+      targetLip = computeLipLevelFromSpectrum(state.micData);
+    } else if (state.voicePlaying && state.voiceAnalyser) {
+      state.voiceAnalyser.getByteFrequencyData(state.voiceData);
+      targetLip = computeLipLevelFromSpectrum(state.voiceData);
     } else if (now < state.synthSpeechUntil) {
       targetLip = clamp(
         0.45 + 0.4 * Math.sin(tSec * 22) + 0.2 * Math.cos(tSec * 35),
@@ -447,6 +509,15 @@ async function main() {
     const my = rig.pivots.mouth.cy - mouthImg.height / 2 + xform.mouth.offsetY;
     ctx.drawImage(mouthImg, mx, my);
 
+    // Front hair (2.5D foreground parallax over eyes/face)
+    const fhImg = images.front_hair;
+    const fhPivot = rig.pivots.front_hair;
+    if (fhImg && fhPivot) {
+      const fhx = fhPivot.cx - fhImg.width / 2 + xform.frontHair.offsetX;
+      const fhy = fhPivot.cy - fhImg.height / 2 + xform.frontHair.offsetY;
+      ctx.drawImage(fhImg, fhx, fhy);
+    }
+
     ctx.restore();
     ctx.restore();
 
@@ -475,6 +546,15 @@ async function main() {
         ["HEAD", headPivot.x + xform.head.offsetX, headPivot.y + xform.head.offsetY],
         ["EYES", rig.pivots.eyes.cx + xform.eyes.offsetX, rig.pivots.eyes.cy + xform.eyes.offsetY],
         ["MOUTH", rig.pivots.mouth.cx + xform.mouth.offsetX, rig.pivots.mouth.cy + xform.mouth.offsetY],
+        ...(rig.pivots.front_hair
+          ? [
+              [
+                "F_HAIR",
+                rig.pivots.front_hair.cx + xform.frontHair.offsetX,
+                rig.pivots.front_hair.cy + xform.frontHair.offsetY,
+              ],
+            ]
+          : []),
         ["L_TAIL", lt.x, lt.y],
         ["R_TAIL", rt.x, rt.y],
       ];

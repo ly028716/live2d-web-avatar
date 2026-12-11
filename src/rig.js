@@ -163,3 +163,59 @@ export function computeLayerTransforms({
     },
   };
 }
+
+/**
+ * Convert FFT frequency-bin magnitudes into a normalized [0, 1] lip-sync level.
+ */
+export function computeLipLevelFromSpectrum(data, startBin = 2, endBin = 28) {
+  if (!data || data.length === 0) return 0;
+  const from = clamp(startBin, 0, data.length);
+  const to = clamp(endBin, from, data.length);
+  const count = to - from;
+  if (count <= 0) return 0;
+  let sum = 0;
+  for (let i = from; i < to; i++) {
+    sum += data[i];
+  }
+  return clamp((sum / count - 18) / 110, 0, 1);
+}
+
+const FEMALE_VOICE_PRIORITIES = [
+  /xiaoyi/i,
+  /xiaoxiao/i,
+  /natural/i,
+  /neural/i,
+  /online/i,
+  /tingting|meijia|sinji|huihui|yaoyao|female|女/i,
+];
+const MALE_VOICE_PATTERN = /kangkang|yunxi|yunjian|yunyang|yunze|male|男/i;
+
+/**
+ * Pick the most natural, cute female voice matching `langPrefix` for fallback TTS.
+ */
+export function pickPreferredVoice(voices, langPrefix = "zh") {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+  const prefix = langPrefix.toLowerCase();
+  const candidates = voices.filter(
+    (v) => typeof v?.lang === "string" && v.lang.toLowerCase().startsWith(prefix)
+  );
+  if (candidates.length === 0) return null;
+
+  let best = candidates[0];
+  let bestScore = -Infinity;
+  for (const voice of candidates) {
+    const name = voice.name || "";
+    let score = 0;
+    if (MALE_VOICE_PATTERN.test(name)) score -= 50;
+    FEMALE_VOICE_PRIORITIES.forEach((pattern, idx) => {
+      if (pattern.test(name)) {
+        score += (FEMALE_VOICE_PRIORITIES.length - idx) * 10;
+      }
+    });
+    if (score > bestScore) {
+      bestScore = score;
+      best = voice;
+    }
+  }
+  return best;
+}
