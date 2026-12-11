@@ -3,104 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>2.5D Live2D 交互舞台 · 哥特双马尾女仆</title>
+  <title>2.5D Live2D 角色工坊 · Mode Studio</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <main class="stage-panel" id="stagePanel" data-bg="studio">
-      <header class="stage-header">
-        <div class="brand">
-          <span class="badge">2.5D LIVE RIG</span>
-          <h1>双马尾女仆 · 交互角色舞台</h1>
-        </div>
-        <div class="status-pill" id="statusPill">
-          <span class="dot"></span>
-          <span id="statusText">鼠标跟随中 · 点击头部摸头 / 点击双马尾互动</span>
-        </div>
-      </header>
+  <header class="top-bar">
+    <div class="top-brand">
+      <span class="badge">LIVE2D STUDIO</span>
+      <span class="top-title">角色多玩法工坊</span>
+    </div>
 
-      <div class="canvas-wrap">
-        <canvas id="avatarCanvas" aria-label="2.5D Live2D 交互角色画布"></canvas>
-        <div class="speech-bubble" id="speechBubble" hidden></div>
-      </div>
+    <nav id="modeNav" class="mode-nav" aria-label="玩法模式切换"></nav>
 
-      <footer class="stage-hint">
-        <span>👆 点击头部：摸头互动</span>
-        <span>🎀 点击双马尾/裙摆：物理晃动</span>
-        <span>👀 移动鼠标：2.5D 视线与头部追踪</span>
-      </footer>
-    </main>
+    <div class="pack-controls">
+      <select id="packSelect" class="pack-select" aria-label="选择角色包"></select>
+      <button type="button" id="importPackBtn" class="pack-import-btn">📁 导入本地角色包</button>
+      <input
+        type="file"
+        id="localPackInput"
+        webkitdirectory
+        directory
+        multiple
+        hidden
+        aria-label="选择本地角色包文件夹"
+      />
+      <div id="globalStatus" class="global-status" role="status" aria-live="polite"></div>
+    </div>
+  </header>
 
-    <aside class="control-panel">
-      <section class="panel-card">
-        <h2>表情切换 Expressions</h2>
-        <div class="btn-grid" id="expressionGrid">
-          <button class="chip active" data-expr="default">😊 默认微笑</button>
-          <button class="chip" data-expr="happy">✨ 开心</button>
-          <button class="chip" data-expr="wink">😉 眨眼</button>
-          <button class="chip" data-expr="surprised">😮 惊讶</button>
-          <button class="chip" data-expr="shy">😳 害羞</button>
-        </div>
-      </section>
+  <div id="modeRoot" class="mode-root"></div>
 
-      <section class="panel-card">
-        <h2>语音与口型 Lip-Sync</h2>
-        <div class="voice-list">
-          <button class="voice-btn" data-voice="welcome" data-line="欢迎回来，主人！今天过得怎么样？">
-            💬 “欢迎回来，主人！”
-          </button>
-          <button class="voice-btn" data-voice="shy" data-line="那个…请不要一直盯着我看啦，会害羞的。">
-            💬 “不要一直盯着我看啦…”
-          </button>
-          <button class="voice-btn" data-voice="tea" data-line="要来一杯红茶吗？随时为你准备好了哦！">
-            💬 “要来一杯红茶吗？”
-          </button>
-        </div>
-        <div class="mic-row">
-          <button class="mic-btn" id="micBtn">🎙️ 开启麦克风实时口型</button>
-          <div class="meter-track" title="口型音量">
-            <div class="meter-fill" id="lipMeter"></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel-card">
-        <h2>物理与骨骼控制 Rigging</h2>
-        <label class="toggle-row">
-          <span>鼠标视线追踪</span>
-          <input type="checkbox" id="toggleTrack" checked />
-        </label>
-        <label class="toggle-row">
-          <span>自动眨眼</span>
-          <input type="checkbox" id="toggleBlink" checked />
-        </label>
-        <label class="toggle-row">
-          <span>呼吸与双马尾物理</span>
-          <input type="checkbox" id="togglePhysics" checked />
-        </label>
-        <label class="toggle-row">
-          <span>显示骨骼 / 部件调试层</span>
-          <input type="checkbox" id="toggleRigOverlay" />
-        </label>
-      </section>
-
-      <section class="panel-card">
-        <h2>舞台背景 Stage</h2>
-        <div class="bg-row" id="bgRow">
-          <button class="bg-chip active" data-bg="studio">暗夜工作室</button>
-          <button class="bg-chip" data-bg="crimson">绯红茶会</button>
-          <button class="bg-chip" data-bg="grid">透明棋盘格</button>
-        </div>
-      </section>
-
-      <section class="panel-card parts-card">
-        <h2>已拆解 Live2D 部件</h2>
-        <div class="parts-strip" id="partsStrip"></div>
-      </section>
-    </aside>
-  </div>
-
-  <script type="module" src="./src/app.js"></script>
+  <script type="module" src="./src/main.js"></script>
 </body>
 </html>

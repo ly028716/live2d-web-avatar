@@ -27,6 +27,11 @@ import {
   sanitizeCustomSpeechText,
   createVoiceStudioMode,
 } from "../src/modes/voice-studio.js";
+import {
+  MODE_CATALOG,
+  resolveTargetMode,
+  switchMode,
+} from "../src/main.js";
 import { EXPRESSIONS, computeLayerTransforms, resolveExpressionState } from "../src/rig.js";
 
 test("computeCanvasFitTransform centers rig inside canvas with paddingRatio and guards <= 0 sizes", () => {
@@ -1064,4 +1069,117 @@ test("createMemeMode and createVoiceStudioMode return lifecycle controllers that
   assert.equal(typeof voiceMode.mount, "function");
   assert.equal(typeof voiceMode.unmount, "function");
   assert.doesNotThrow(() => voiceMode.unmount());
+});
+
+test("MODE_CATALOG lists 3 enabled modes and 6 planned disabled modes", () => {
+  assert.equal(Array.isArray(MODE_CATALOG), true);
+  assert.equal(MODE_CATALOG.length, 9);
+
+  const enabled = MODE_CATALOG.filter((item) => item.enabled === true);
+  const disabled = MODE_CATALOG.filter((item) => item.enabled === false);
+
+  assert.deepEqual(
+    enabled.map((m) => m.id),
+    ["vtuber", "meme", "voice"]
+  );
+  assert.equal(enabled.find((m) => m.id === "vtuber")?.label, "1/ Live2D 舞台");
+  assert.equal(enabled.find((m) => m.id === "meme")?.label, "7/ 表情包生成");
+  assert.equal(enabled.find((m) => m.id === "voice")?.label, "8/ 角色配音");
+
+  assert.deepEqual(
+    disabled.map((m) => m.id),
+    ["card", "world360", "comic", "minigame", "parallax", "video"]
+  );
+});
+
+test("resolveTargetMode allows enabled transitions and blocks same-mode, disabled, and unknown targets", () => {
+  const memeTarget = resolveTargetMode("meme", "vtuber");
+  assert.equal(memeTarget?.id, "meme");
+  assert.equal(memeTarget?.enabled, true);
+
+  const voiceTarget = resolveTargetMode("voice", "meme");
+  assert.equal(voiceTarget?.id, "voice");
+
+  // Same mode blocked
+  assert.equal(resolveTargetMode("vtuber", "vtuber"), null);
+
+  // Disabled planned modes blocked
+  for (const plannedId of ["card", "world360", "comic", "minigame", "parallax", "video"]) {
+    assert.equal(resolveTargetMode(plannedId, "vtuber"), null);
+  }
+
+  // Unknown or invalid modeId blocked
+  for (const invalid of ["unknown", "", null, undefined, 123]) {
+    assert.equal(resolveTargetMode(invalid, "vtuber"), null);
+  }
+});
+
+test("switchMode unmounts current controller strictly before mounting target controller", () => {
+  const events = [];
+  const container = { id: "modeRoot" };
+  const context = { pack: { manifest: { id: "maid-gothic" } }, voicePlayer: { stopAll() {} } };
+
+  const vtuberController = {
+    mount(el, ctx) {
+      events.push({ type: "vtuber:mount", el, ctx });
+    },
+    unmount() {
+      events.push({ type: "vtuber:unmount" });
+    },
+  };
+  const memeController = {
+    mount(el, ctx) {
+      events.push({ type: "meme:mount", el, ctx });
+    },
+    unmount() {
+      events.push({ type: "meme:unmount" });
+    },
+  };
+
+  const factories = {
+    vtuber: () => vtuberController,
+    meme: () => memeController,
+  };
+
+  // Blocked switch (same mode or disabled) must not trigger unmount or mount
+  const noOpSame = switchMode({
+    modeId: "vtuber",
+    currentModeId: "vtuber",
+    currentController: vtuberController,
+    container,
+    context,
+    modeFactories: factories,
+  });
+  assert.equal(noOpSame.switched, false);
+  assert.equal(noOpSame.modeId, "vtuber");
+  assert.equal(noOpSame.controller, vtuberController);
+  assert.deepEqual(events, []);
+
+  const noOpDisabled = switchMode({
+    modeId: "card",
+    currentModeId: "vtuber",
+    currentController: vtuberController,
+    container,
+    context,
+    modeFactories: factories,
+  });
+  assert.equal(noOpDisabled.switched, false);
+  assert.deepEqual(events, []);
+
+  // Enabled switch unmounts vtuber first, then mounts meme
+  const switched = switchMode({
+    modeId: "meme",
+    currentModeId: "vtuber",
+    currentController: vtuberController,
+    container,
+    context,
+    modeFactories: factories,
+  });
+  assert.equal(switched.switched, true);
+  assert.equal(switched.modeId, "meme");
+  assert.equal(switched.controller, memeController);
+  assert.deepEqual(events, [
+    { type: "vtuber:unmount" },
+    { type: "meme:mount", el: container, ctx: context },
+  ]);
 });
