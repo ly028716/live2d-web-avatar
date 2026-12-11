@@ -19,6 +19,14 @@ import {
   stepPatCombo,
   createVtuberMode,
 } from "../src/modes/vtuber.js";
+import {
+  resolveMemeBackgroundSpec,
+  createMemeMode,
+} from "../src/modes/meme.js";
+import {
+  sanitizeCustomSpeechText,
+  createVoiceStudioMode,
+} from "../src/modes/voice-studio.js";
 import { EXPRESSIONS, computeLayerTransforms, resolveExpressionState } from "../src/rig.js";
 
 test("computeCanvasFitTransform centers rig inside canvas with paddingRatio and guards <= 0 sizes", () => {
@@ -966,4 +974,94 @@ test("createVtuberMode returns lifecycle controller and unmount stops voicePlaye
   assert.equal(typeof mode.mount, "function");
   assert.equal(typeof mode.unmount, "function");
   assert.doesNotThrow(() => mode.unmount());
+});
+
+test("resolveMemeBackgroundSpec resolves transparent, radial, solid, and fallback specs", () => {
+  assert.deepEqual(resolveMemeBackgroundSpec(), {
+    type: "transparent",
+    clearOnly: true,
+    color: null,
+  });
+  assert.deepEqual(resolveMemeBackgroundSpec("transparent", "#ff0000"), {
+    type: "transparent",
+    clearOnly: true,
+    color: null,
+  });
+
+  assert.deepEqual(resolveMemeBackgroundSpec("radial"), {
+    type: "radial",
+    clearOnly: false,
+    color: "#2a1626",
+    rayColor: "rgba(255, 255, 255, 0.14)",
+    rayCount: 16,
+  });
+  assert.deepEqual(resolveMemeBackgroundSpec("radial", "#331122"), {
+    type: "radial",
+    clearOnly: false,
+    color: "#331122",
+    rayColor: "rgba(255, 255, 255, 0.14)",
+    rayCount: 16,
+  });
+
+  assert.deepEqual(resolveMemeBackgroundSpec("solid"), {
+    type: "solid",
+    clearOnly: false,
+    color: "#1f2235",
+  });
+  assert.deepEqual(resolveMemeBackgroundSpec("solid", "#0a0b10"), {
+    type: "solid",
+    clearOnly: false,
+    color: "#0a0b10",
+  });
+
+  // Unknown bgType and empty customColor fall back cleanly
+  assert.deepEqual(resolveMemeBackgroundSpec("unknown-bg", ""), {
+    type: "solid",
+    clearOnly: false,
+    color: "#1f2235",
+  });
+  assert.deepEqual(resolveMemeBackgroundSpec("radial", null), {
+    type: "radial",
+    clearOnly: false,
+    color: "#2a1626",
+    rayColor: "rgba(255, 255, 255, 0.14)",
+    rayCount: 16,
+  });
+});
+
+test("sanitizeCustomSpeechText handles non-strings, collapses whitespace, and truncates to maxLength", () => {
+  for (const invalid of [null, undefined, 123, {}, [], true]) {
+    assert.equal(sanitizeCustomSpeechText(invalid), "");
+  }
+
+  assert.equal(sanitizeCustomSpeechText(""), "");
+  assert.equal(sanitizeCustomSpeechText("   \n\t  \r\n "), "");
+
+  assert.equal(
+    sanitizeCustomSpeechText("  你好，\n\t主人！   今天\t\t很开心  "),
+    "你好， 主人！ 今天 很开心"
+  );
+
+  // Default maxLength = 120
+  const longText = "a".repeat(150);
+  const sanitizedDefault = sanitizeCustomSpeechText(longText);
+  assert.equal(sanitizedDefault.length, 120);
+  assert.equal(sanitizedDefault, "a".repeat(120));
+
+  // Custom maxLength and minimum clamp to 1
+  assert.equal(sanitizeCustomSpeechText("hello world", 5), "hello");
+  assert.equal(sanitizeCustomSpeechText("hello world", 0), "h");
+  assert.equal(sanitizeCustomSpeechText("hello world", -10), "h");
+});
+
+test("createMemeMode and createVoiceStudioMode return lifecycle controllers that unmount safely", () => {
+  const memeMode = createMemeMode();
+  assert.equal(typeof memeMode.mount, "function");
+  assert.equal(typeof memeMode.unmount, "function");
+  assert.doesNotThrow(() => memeMode.unmount());
+
+  const voiceMode = createVoiceStudioMode();
+  assert.equal(typeof voiceMode.mount, "function");
+  assert.equal(typeof voiceMode.unmount, "function");
+  assert.doesNotThrow(() => voiceMode.unmount());
 });
