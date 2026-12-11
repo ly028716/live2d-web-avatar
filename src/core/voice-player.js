@@ -45,6 +45,8 @@ export function createVoicePlayer() {
   let voiceAnalyser = null;
   let voiceData = null;
   let voicePlaying = false;
+  let playbackToken = 0;
+  let activeAudioToken = 0;
 
   let synthSpeechUntil = 0;
   let synthFallbackTimer = null;
@@ -81,14 +83,14 @@ export function createVoicePlayer() {
     voiceAudio = new AudioCtor();
     voiceAudio.preload = "auto";
     voiceAudio.addEventListener?.("ended", () => {
+      if (!voicePlaying || activeAudioToken !== playbackToken) return;
       voicePlaying = false;
       invokeOnEnd();
     });
     voiceAudio.addEventListener?.("error", () => {
-      if (voicePlaying) {
-        voicePlaying = false;
-        invokeOnEnd();
-      }
+      if (!voicePlaying || activeAudioToken !== playbackToken) return;
+      voicePlaying = false;
+      invokeOnEnd();
     });
     return voiceAudio;
   }
@@ -109,6 +111,7 @@ export function createVoicePlayer() {
   }
 
   function stopAll() {
+    playbackToken += 1;
     clearSynthTimer();
     synthSpeechUntil = 0;
     voicePlaying = false;
@@ -133,6 +136,7 @@ export function createVoicePlayer() {
 
   async function playLine({ text = "", audioSrc, speedRate = 1.0, onEnd } = {}) {
     stopAll();
+    const myToken = playbackToken;
     activeOnEnd = typeof onEnd === "function" ? onEnd : null;
 
     const { playbackRate, ttsRate, ttsPitch } = computeAudioPlayConfig(speedRate);
@@ -144,16 +148,36 @@ export function createVoicePlayer() {
         if (voiceAudioCtx && voiceAudioCtx.state === "suspended") {
           await voiceAudioCtx.resume?.();
         }
+        if (myToken !== playbackToken) {
+          return { mode: "cancelled" };
+        }
         audio.pause?.();
         audio.src = audioSrc;
         audio.currentTime = 0;
         audio.playbackRate = playbackRate;
+        activeAudioToken = myToken;
         await audio.play();
+        if (myToken !== playbackToken) {
+          try {
+            audio.pause?.();
+          } catch {
+            // Ignore pause errors during cancellation
+          }
+          voicePlaying = false;
+          return { mode: "cancelled" };
+        }
         voicePlaying = true;
         return { mode: "audio", playbackRate };
       } catch {
+        if (myToken !== playbackToken) {
+          return { mode: "cancelled" };
+        }
         voicePlaying = false;
       }
+    }
+
+    if (myToken !== playbackToken) {
+      return { mode: "cancelled" };
     }
 
     const safeText = String(text ?? "");
@@ -172,11 +196,13 @@ export function createVoicePlayer() {
       utter.rate = ttsRate;
       utter.pitch = ttsPitch;
       utter.onend = () => {
+        if (myToken !== playbackToken) return;
         synthSpeechUntil = 0;
         clearSynthTimer();
         invokeOnEnd();
       };
       utter.onerror = () => {
+        if (myToken !== playbackToken) return;
         synthSpeechUntil = 0;
         clearSynthTimer();
         invokeOnEnd();
@@ -186,6 +212,7 @@ export function createVoicePlayer() {
     }
 
     synthFallbackTimer = setTimeout(() => {
+      if (myToken !== playbackToken) return;
       synthSpeechUntil = 0;
       synthFallbackTimer = null;
       invokeOnEnd();

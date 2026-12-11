@@ -74,33 +74,19 @@ export function recordCanvasLoop({
       new Error("当前浏览器不支持视频录制：缺少 MediaRecorder。")
     );
   }
+  if (typeof globalThis.URL?.createObjectURL !== "function") {
+    return Promise.reject(
+      new Error("无法录制视频：当前环境不支持 URL.createObjectURL。")
+    );
+  }
 
   const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
   const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 2000;
-  const canvasStream = canvas.captureStream(safeFps);
-
-  let recordStream = canvasStream;
-  if (
-    audioStream &&
-    typeof audioStream.getAudioTracks === "function" &&
-    typeof globalThis.MediaStream === "function"
-  ) {
-    const videoTracks =
-      typeof canvasStream.getVideoTracks === "function"
-        ? canvasStream.getVideoTracks()
-        : [];
-    const audioTracks = audioStream.getAudioTracks();
-    recordStream = new globalThis.MediaStream([...videoTracks, ...audioTracks]);
-  }
-
-  const preferredMime = pickSupportedWebmMimeType(MediaRecorderCtor);
-  const recorder = preferredMime
-    ? new MediaRecorderCtor(recordStream, { mimeType: preferredMime })
-    : new MediaRecorderCtor(recordStream);
 
   return new Promise((resolve, reject) => {
-    const chunks = [];
+    let canvasStream = null;
     let stopTimer = null;
+    let settled = false;
 
     const cleanupCanvasTracks = () => {
       if (typeof canvasStream?.getTracks === "function") {
@@ -110,34 +96,77 @@ export function recordCanvasLoop({
       }
     };
 
-    recorder.ondataavailable = (event) => {
-      if (event?.data && event.data.size > 0) {
-        chunks.push(event.data);
-      }
-    };
-
-    recorder.onerror = (event) => {
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
       if (stopTimer !== null) clearTimeout(stopTimer);
       cleanupCanvasTracks();
-      const reason = event?.error?.message || "未知录制错误";
-      reject(new Error(`视频录制失败：${reason}`));
+      reject(err);
     };
 
-    recorder.onstop = () => {
-      if (stopTimer !== null) clearTimeout(stopTimer);
-      cleanupCanvasTracks();
-      const mimeType = recorder.mimeType || preferredMime || "video/webm";
-      const blob = new Blob(chunks, { type: mimeType });
-      const url = globalThis.URL.createObjectURL(blob);
-      triggerDownload(url, filename);
-      resolve({ blob, url, mimeType });
-    };
+    try {
+      canvasStream = canvas.captureStream(safeFps);
 
-    recorder.start();
-    stopTimer = setTimeout(() => {
-      if (recorder.state !== "inactive") {
-        recorder.stop();
+      let recordStream = canvasStream;
+      if (
+        audioStream &&
+        typeof audioStream.getAudioTracks === "function" &&
+        typeof globalThis.MediaStream === "function"
+      ) {
+        const videoTracks =
+          typeof canvasStream.getVideoTracks === "function"
+            ? canvasStream.getVideoTracks()
+            : [];
+        const audioTracks = audioStream.getAudioTracks();
+        recordStream = new globalThis.MediaStream([...videoTracks, ...audioTracks]);
       }
-    }, safeDurationMs);
+
+      const preferredMime = pickSupportedWebmMimeType(MediaRecorderCtor);
+      const recorder = preferredMime
+        ? new MediaRecorderCtor(recordStream, { mimeType: preferredMime })
+        : new MediaRecorderCtor(recordStream);
+
+      const chunks = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event?.data && event.data.size > 0) {
+          chunks.push(event.data);
+        }
+      };
+
+      recorder.onerror = (event) => {
+        const reason = event?.error?.message || "未知录制错误";
+        fail(new Error(`视频录制失败：${reason}`));
+      };
+
+      recorder.onstop = () => {
+        if (settled) return;
+        settled = true;
+        if (stopTimer !== null) clearTimeout(stopTimer);
+        cleanupCanvasTracks();
+        try {
+          if (typeof globalThis.URL?.createObjectURL !== "function") {
+            reject(new Error("无法录制视频：当前环境不支持 URL.createObjectURL。"));
+            return;
+          }
+          const mimeType = recorder.mimeType || preferredMime || "video/webm";
+          const blob = new Blob(chunks, { type: mimeType });
+          const url = globalThis.URL.createObjectURL(blob);
+          triggerDownload(url, filename);
+          resolve({ blob, url, mimeType });
+        } catch (err) {
+          reject(err);
+        }
+      };
+
+      recorder.start();
+      stopTimer = setTimeout(() => {
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      }, safeDurationMs);
+    } catch (err) {
+      fail(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }

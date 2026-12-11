@@ -626,3 +626,178 @@ test("recordCanvasLoop merges optional audioStream, triggers webm download, and 
     globalThis.URL.createObjectURL = origCreateUrl;
   }
 });
+
+test("createVoicePlayer ignores stale TTS callbacks and interrupted async audio.play() resolutions", async () => {
+  const origAudio = globalThis.Audio;
+  const origAudioCtx = globalThis.AudioContext;
+  const origSynth = globalThis.speechSynthesis;
+  const origUtter = globalThis.SpeechSynthesisUtterance;
+
+  const utterances = [];
+  let resolvePlay = null;
+  let pausedCount = 0;
+  let lastAudioInstance = null;
+
+  globalThis.Audio = class MockAsyncAudio {
+    constructor() {
+      this.listeners = {};
+      this.playbackRate = 1;
+      lastAudioInstance = this;
+    }
+    addEventListener(ev, fn) {
+      this.listeners[ev] = fn;
+    }
+    pause() {
+      pausedCount++;
+    }
+    play() {
+      return new Promise((resolve) => {
+        resolvePlay = resolve;
+      });
+    }
+  };
+
+  globalThis.AudioContext = class MockAudioContext {
+    constructor() {
+      this.state = "running";
+    }
+    createMediaElementSource() {
+      return { connect() {} };
+    }
+    createAnalyser() {
+      return {
+        fftSize: 256,
+        frequencyBinCount: 32,
+        connect() {},
+        getByteFrequencyData() {},
+      };
+    }
+    async close() {}
+  };
+
+  globalThis.SpeechSynthesisUtterance = class MockUtterance {
+    constructor(text) {
+      this.text = text;
+    }
+  };
+  globalThis.speechSynthesis = {
+    cancel() {},
+    getVoices() {
+      return [];
+    },
+    speak(utter) {
+      utterances.push(utter);
+    },
+  };
+
+  try {
+    const player = createVoicePlayer();
+
+    // 1. TTS interruption: first utterance's async onerror/onend must not cancel second utterance
+    let firstEnded = false;
+    let secondEnded = false;
+    await player.playLine({
+      text: "第一句台词",
+      onEnd: () => {
+        firstEnded = true;
+      },
+    });
+    await player.playLine({
+      text: "第二句台词",
+      onEnd: () => {
+        secondEnded = true;
+      },
+    });
+
+    assert.equal(utterances.length, 2);
+    // Browser asynchronously fires onerror/onend for the cancelled first utterance
+    utterances[0].onerror?.();
+    utterances[0].onend?.();
+
+    assert.equal(firstEnded, false);
+    assert.equal(secondEnded, false);
+    assert.equal(player.isPlaying(), true);
+    assert.ok(player.sampleLipLevel(performance.now()) > 0);
+
+    utterances[1].onend?.();
+    assert.equal(secondEnded, true);
+    assert.equal(player.isPlaying(), false);
+
+    // 2. Async audio.play() interrupted by stopAll() before play() resolves
+    let audioEnded = false;
+    const playPromise = player.playLine({
+      text: "音频台词",
+      audioSrc: "./line.mp3",
+      onEnd: () => {
+        audioEnded = true;
+      },
+    });
+    assert.ok(typeof resolvePlay === "function");
+    player.stopAll();
+    resolvePlay();
+    await playPromise;
+
+    assert.equal(player.isPlaying(), false);
+    assert.equal(audioEnded, false);
+    assert.ok(pausedCount >= 1);
+
+    // 3. Stale audio 'ended' event fired after stopAll() must be ignored
+    lastAudioInstance.listeners.ended?.();
+    assert.equal(audioEnded, false);
+  } finally {
+    globalThis.Audio = origAudio;
+    globalThis.AudioContext = origAudioCtx;
+    globalThis.speechSynthesis = origSynth;
+    globalThis.SpeechSynthesisUtterance = origUtter;
+  }
+});
+
+test("recordCanvasLoop rejects on missing URL.createObjectURL or MediaRecorder constructor error and stops tracks", async () => {
+  const origRecorder = globalThis.MediaRecorder;
+  const origCreateUrl = globalThis.URL?.createObjectURL;
+
+  let stoppedTracks = 0;
+  const fakeCanvas = {
+    captureStream() {
+      const track = { stop: () => stoppedTracks++ };
+      return {
+        getVideoTracks: () => [track],
+        getTracks: () => [track],
+      };
+    },
+  };
+
+  globalThis.MediaRecorder = class ThrowingRecorder {
+    static isTypeSupported() {
+      return false;
+    }
+    constructor() {
+      throw new Error("Unsupported MediaRecorder config");
+    }
+  };
+
+  try {
+    // 1. Missing URL.createObjectURL rejects before recording
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = undefined;
+    }
+    await assert.rejects(
+      () => recordCanvasLoop({ canvas: fakeCanvas }),
+      (err) => err instanceof Error && /createObjectURL/.test(err.message)
+    );
+    assert.equal(stoppedTracks, 0);
+
+    // 2. Synchronous throw inside MediaRecorder constructor returns rejected Promise and stops tracks
+    globalThis.URL.createObjectURL = origCreateUrl;
+    await assert.rejects(
+      () => recordCanvasLoop({ canvas: fakeCanvas }),
+      (err) => err instanceof Error && /Unsupported MediaRecorder config/.test(err.message)
+    );
+    assert.equal(stoppedTracks, 1);
+  } finally {
+    globalThis.MediaRecorder = origRecorder;
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = origCreateUrl;
+    }
+  }
+});
