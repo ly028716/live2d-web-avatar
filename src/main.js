@@ -13,6 +13,7 @@ import { createMinigameMode } from "./modes/minigame.js";
 import { createParallaxMode } from "./modes/parallax.js";
 import { createMemeMode } from "./modes/meme.js";
 import { createVoiceStudioMode } from "./modes/voice-studio.js";
+import { createVideoMakerMode } from "./modes/video-maker.js";
 
 export const MODE_CATALOG = Object.freeze([
   Object.freeze({ id: "vtuber", label: "1/ Live2D 舞台", enabled: true }),
@@ -23,7 +24,7 @@ export const MODE_CATALOG = Object.freeze([
   Object.freeze({ id: "parallax", label: "6/ 2.5D 视差网页", enabled: true }),
   Object.freeze({ id: "meme", label: "7/ 表情包生成", enabled: true }),
   Object.freeze({ id: "voice", label: "8/ 角色配音", enabled: true }),
-  Object.freeze({ id: "video", label: "9/ 影片生成", enabled: false, statusText: "规划中" }),
+  Object.freeze({ id: "video", label: "9/ 影片生成", enabled: true }),
 ]);
 
 const DEFAULT_MODE_ID = "vtuber";
@@ -37,6 +38,7 @@ const MODE_FACTORIES = {
   parallax: createParallaxMode,
   meme: createMemeMode,
   voice: createVoiceStudioMode,
+  video: createVideoMakerMode,
 };
 
 /**

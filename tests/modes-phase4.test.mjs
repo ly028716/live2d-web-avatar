@@ -9,6 +9,16 @@ import {
   projectHotspotToScreen,
   createWorld360Mode,
 } from "../src/modes/world360.js";
+
+import {
+  VIDEO_ASPECT_PRESETS,
+  buildDefaultVideoTimeline,
+  computeVideoTotalDuration,
+  resolveVideoSceneAtTime,
+  computeVideoCameraMotion,
+  createVideoMakerMode,
+} from "../src/modes/video-maker.js";
+
 import { MODE_CATALOG, resolveTargetMode, switchMode } from "../src/main.js";
 
 test("normalizeYaw and shortestYawDelta wrap angles across -PI/PI seam", () => {
@@ -98,4 +108,55 @@ test("createWorld360Mode exposes lifecycle controller and switchMode supports wo
   });
   assert.equal(res.switched, true);
   assert.deepEqual(calls, ["unmount:vtuber", "mount:world360"]);
+});
+
+test("buildDefaultVideoTimeline and computeVideoTotalDuration create 3 valid scenes", () => {
+  const scenes = buildDefaultVideoTimeline({
+    manifest: {
+      voices: [{ id: "welcome", text: "欢迎回来！", expression: "happy" }],
+    },
+  });
+  assert.equal(scenes.length, 3);
+  assert.equal(scenes[0].voiceId, "welcome");
+  assert.equal(scenes[0].subtitle, "欢迎回来！");
+  assert.equal(computeVideoTotalDuration(scenes), 9600);
+  assert.equal(VIDEO_ASPECT_PRESETS.landscape.width, 1280);
+  assert.equal(VIDEO_ASPECT_PRESETS.portrait.height, 1280);
+});
+
+test("resolveVideoSceneAtTime resolves scene index, progress, and crossfade alpha", () => {
+  const scenes = [
+    { id: "s1", durationMs: 2000 },
+    { id: "s2", durationMs: 3000 },
+  ];
+  const start = resolveVideoSceneAtTime(scenes, 0);
+  assert.equal(start.sceneIndex, 0);
+  assert.equal(start.fadeAlpha, 0);
+
+  const mid = resolveVideoSceneAtTime(scenes, 1000);
+  assert.equal(mid.sceneIndex, 0);
+  assert.equal(mid.fadeAlpha, 1);
+
+  const second = resolveVideoSceneAtTime(scenes, 3500);
+  assert.equal(second.sceneIndex, 1);
+  assert.equal(second.progress, 0.5);
+});
+
+test("computeVideoCameraMotion interpolates zoom-in, zoom-out, pan-right, and static", () => {
+  assert.equal(computeVideoCameraMotion("zoom-in", 0).scale, 1);
+  assert.equal(computeVideoCameraMotion("zoom-in", 1).scale, 1.15);
+  assert.equal(computeVideoCameraMotion("zoom-out", 0).scale, 1.16);
+  assert.equal(computeVideoCameraMotion("zoom-out", 1).scale, 1);
+  assert.equal(computeVideoCameraMotion("pan-right", 0).offsetX, -22);
+  assert.equal(computeVideoCameraMotion("pan-right", 1).offsetX, 22);
+  assert.equal(computeVideoCameraMotion("static", 0.5).scale, 1);
+});
+
+test("createVideoMakerMode exposes lifecycle controller and switchMode supports video", () => {
+  const mode = createVideoMakerMode();
+  assert.equal(typeof mode.mount, "function");
+  assert.equal(typeof mode.unmount, "function");
+  assert.doesNotThrow(() => mode.unmount());
+
+  assert.equal(resolveTargetMode("video", "world360")?.id, "video");
 });

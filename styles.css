@@ -1454,3 +1454,62 @@ body {
     display: none;
   }
 }
+
+/* === Phase 4 (Part 2): 9/ 影片生成 === */
+.video-canvas-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  margin: 12px 0;
+}
+
+.video-canvas-wrap canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 220px);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+  background: #0d0c14;
+}
+
+.video-canvas-wrap canvas[data-aspect="landscape"] {
+  aspect-ratio: 16 / 9;
+}
+
+.video-canvas-wrap canvas[data-aspect="portrait"] {
+  aspect-ratio: 9 / 16;
+}
+
+.video-timeline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.video-scene-pill {
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-result-box {
+  margin-top: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #09090f;
+}
+
+.video-result-box video {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+}

@@ -1187,7 +1187,7 @@ test("createMemeMode and createVoiceStudioMode return lifecycle controllers that
   assert.doesNotThrow(() => voiceMode.unmount());
 });
 
-test("MODE_CATALOG lists 8 enabled modes and 1 planned disabled mode (video)", () => {
+test("MODE_CATALOG lists all 9 enabled modes (Phase 1-4 complete)", () => {
   assert.equal(Array.isArray(MODE_CATALOG), true);
   assert.equal(MODE_CATALOG.length, 9);
 
@@ -1196,7 +1196,7 @@ test("MODE_CATALOG lists 8 enabled modes and 1 planned disabled mode (video)", (
 
   assert.deepEqual(
     enabled.map((m) => m.id),
-    ["vtuber", "card", "world360", "comic", "minigame", "parallax", "meme", "voice"]
+    ["vtuber", "card", "world360", "comic", "minigame", "parallax", "meme", "voice", "video"]
   );
   assert.equal(enabled.find((m) => m.id === "vtuber")?.label, "1/ Live2D 舞台");
   assert.equal(enabled.find((m) => m.id === "card")?.label, "2/ 收藏闪卡");
@@ -1206,11 +1206,9 @@ test("MODE_CATALOG lists 8 enabled modes and 1 planned disabled mode (video)", (
   assert.equal(enabled.find((m) => m.id === "parallax")?.label, "6/ 2.5D 视差网页");
   assert.equal(enabled.find((m) => m.id === "meme")?.label, "7/ 表情包生成");
   assert.equal(enabled.find((m) => m.id === "voice")?.label, "8/ 角色配音");
+  assert.equal(enabled.find((m) => m.id === "video")?.label, "9/ 影片生成");
 
-  assert.deepEqual(
-    disabled.map((m) => m.id),
-    ["video"]
-  );
+  assert.deepEqual(disabled.map((m) => m.id), []);
 });
 
 test("resolveTargetMode allows enabled transitions and blocks same-mode, disabled, and unknown targets", () => {
@@ -1221,13 +1219,17 @@ test("resolveTargetMode allows enabled transitions and blocks same-mode, disable
   const voiceTarget = resolveTargetMode("voice", "meme");
   assert.equal(voiceTarget?.id, "voice");
 
+  const videoTarget = resolveTargetMode("video", "voice");
+  assert.equal(videoTarget?.id, "video");
+
   // Same mode blocked
   assert.equal(resolveTargetMode("vtuber", "vtuber"), null);
 
-  // Disabled planned modes blocked
-  for (const plannedId of ["video"]) {
-    assert.equal(resolveTargetMode(plannedId, "vtuber"), null);
-  }
+  // Disabled custom catalog entry blocked
+  assert.equal(
+    resolveTargetMode("custom-off", "vtuber", [{ id: "custom-off", enabled: false }]),
+    null
+  );
 
   // Unknown or invalid modeId blocked
   for (const invalid of ["unknown", "", null, undefined, 123]) {
