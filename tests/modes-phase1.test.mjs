@@ -1187,7 +1187,7 @@ test("createMemeMode and createVoiceStudioMode return lifecycle controllers that
   assert.doesNotThrow(() => voiceMode.unmount());
 });
 
-test("MODE_CATALOG lists 5 enabled modes (Phase 1 + Phase 2) and 4 planned disabled modes", () => {
+test("MODE_CATALOG lists 7 enabled modes (Phase 1-3) and 2 planned disabled modes", () => {
   assert.equal(Array.isArray(MODE_CATALOG), true);
   assert.equal(MODE_CATALOG.length, 9);
 
@@ -1196,17 +1196,19 @@ test("MODE_CATALOG lists 5 enabled modes (Phase 1 + Phase 2) and 4 planned disab
 
   assert.deepEqual(
     enabled.map((m) => m.id),
-    ["vtuber", "card", "parallax", "meme", "voice"]
+    ["vtuber", "card", "comic", "minigame", "parallax", "meme", "voice"]
   );
   assert.equal(enabled.find((m) => m.id === "vtuber")?.label, "1/ Live2D 舞台");
   assert.equal(enabled.find((m) => m.id === "card")?.label, "2/ 收藏闪卡");
+  assert.equal(enabled.find((m) => m.id === "comic")?.label, "4/ 动态漫画");
+  assert.equal(enabled.find((m) => m.id === "minigame")?.label, "5/ 2D 茶会游戏");
   assert.equal(enabled.find((m) => m.id === "parallax")?.label, "6/ 2.5D 视差网页");
   assert.equal(enabled.find((m) => m.id === "meme")?.label, "7/ 表情包生成");
   assert.equal(enabled.find((m) => m.id === "voice")?.label, "8/ 角色配音");
 
   assert.deepEqual(
     disabled.map((m) => m.id),
-    ["world360", "comic", "minigame", "video"]
+    ["world360", "video"]
   );
 });
 
@@ -1222,7 +1224,7 @@ test("resolveTargetMode allows enabled transitions and blocks same-mode, disable
   assert.equal(resolveTargetMode("vtuber", "vtuber"), null);
 
   // Disabled planned modes blocked
-  for (const plannedId of ["world360", "comic", "minigame", "video"]) {
+  for (const plannedId of ["world360", "video"]) {
     assert.equal(resolveTargetMode(plannedId, "vtuber"), null);
   }
 
