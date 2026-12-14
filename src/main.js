@@ -7,6 +7,7 @@ import {
 import { createVoicePlayer } from "./core/voice-player.js";
 import { createVtuberMode } from "./modes/vtuber.js";
 import { createCardMode } from "./modes/card.js";
+import { createWorld360Mode } from "./modes/world360.js";
 import { createComicMode } from "./modes/comic.js";
 import { createMinigameMode } from "./modes/minigame.js";
 import { createParallaxMode } from "./modes/parallax.js";
@@ -16,7 +17,7 @@ import { createVoiceStudioMode } from "./modes/voice-studio.js";
 export const MODE_CATALOG = Object.freeze([
   Object.freeze({ id: "vtuber", label: "1/ Live2D 舞台", enabled: true }),
   Object.freeze({ id: "card", label: "2/ 收藏闪卡", enabled: true }),
-  Object.freeze({ id: "world360", label: "3/ 360° 世界", enabled: false, statusText: "规划中" }),
+  Object.freeze({ id: "world360", label: "3/ 360° 世界", enabled: true }),
   Object.freeze({ id: "comic", label: "4/ 动态漫画", enabled: true }),
   Object.freeze({ id: "minigame", label: "5/ 2D 茶会游戏", enabled: true }),
   Object.freeze({ id: "parallax", label: "6/ 2.5D 视差网页", enabled: true }),
@@ -30,6 +31,7 @@ const DEFAULT_MODE_ID = "vtuber";
 const MODE_FACTORIES = {
   vtuber: createVtuberMode,
   card: createCardMode,
+  world360: createWorld360Mode,
   comic: createComicMode,
   minigame: createMinigameMode,
   parallax: createParallaxMode,

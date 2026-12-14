@@ -39,10 +39,13 @@
     "quote": "红茶与微笑，都随时为你准备好了哦。"
   },
   "world360": {
-    "panorama": null,
+    "panorama": "world360.jpg",
     "fallbackPreset": "crimson-parlor",
     "hotspots": [
-      { "yaw": 0.2, "pitch": -0.05, "label": "红茶桌", "voiceId": "tea" }
+      { "id": "tea-table", "yaw": 0.0, "pitch": -0.24, "label": "红茶桌", "icon": "🍵", "voiceId": "tea" },
+      { "id": "gothic-window", "yaw": 1.88, "pitch": 0.14, "label": "星夜拱窗", "icon": "🌙", "voiceId": "welcome" },
+      { "id": "dessert-stand", "yaw": -2.26, "pitch": -0.2, "label": "三层甜点架", "icon": "🍰", "expression": "happy", "text": "这一层是草莓马卡龙和金箔蛋糕，全都是为你留的呢！" },
+      { "id": "gramophone", "yaw": -0.97, "pitch": 0.0, "label": "复古留声机", "icon": "🎵", "voiceId": "shy" }
     ]
   },
   "comic": "comic.json"
